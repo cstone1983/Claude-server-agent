@@ -618,6 +618,22 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 - Space: SAN pool 11.34 TB, volume `fileshare` 5 TB thin (~0.5 TB written) -> ~6.3 TB unallocated;
   the volume can be grown online (SAN volume, iSCSI rescan, pvresize, VM disk, guest fs).
 
+## auth VM 117 (built 2026-11-28; central login + dashboard, apps not installed yet)
+- VM 117 "auth": Ubuntu 26.04.1 minimal (same autoinstall seed process as 116), 2 vCPU host, 3 GB
+  (balloon 0), 32 GB thin on `VM`, onboot startup order=2 (after adguard). Servers VLAN 10,
+  **static** 10.10.11.117/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1, search
+  lan.stoneyshome.com (outside the DHCP pool 10.10.10.200-249, so no UDM reservation).
+  Name auth.lan.stoneyshome.com (UDM static DNS). TZ America/New_York.
+- Packages: qemu-guest-agent, unattended-upgrades (security), Docker (Ubuntu docker.io +
+  docker-compose-v2, same as 115). Users admin (hub key) + stonec (user key, sudo, docker group,
+  no password yet: `sudo passwd stonec`); SSH password logins on, root key-only.
+- 117.fw: policy_in DROP; 22/80/443 from +trusted; icmp. Tested: 22 + 80 reachable from Main,
+  all blocked from a Servers VM. (Closed ports time out rather than refuse - not a firewall fault.)
+- Nightly PBS (pbs-main) job includes 117. Hub agent "auth" (tags auth,dashboard) + fallback URLs.
+- Authentik / Homepage: to be installed separately.
+- Noticed 2026-11-28: VM 112 got a second disk `vm-112-disk-1` (1 TB, thick) on `VM`, and
+  /mnt/pve-backups is 74% (was 40% on 11-26) - check before the next backups.
+
 ## Private inventory (2026-11-27)
 - Personal details (people, device owners, IPs/MACs, addresses, secret-file locations) live ONLY in
   the root-only folder `/root/homelab-private/` on n8n, never in this repo:
