@@ -618,6 +618,14 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 - Space: SAN pool 11.34 TB, volume `fileshare` 5 TB thin (~0.5 TB written) -> ~6.3 TB unallocated;
   the volume can be grown online (SAN volume, iSCSI rescan, pvresize, VM disk, guest fs).
 
+## Heat pump adapter freeze (2026-11-28) - watching
+- HP Basement (Fujitsu Airstage adapter, IoT) froze ~07:30 on 11-28: still associated on Wi-Fi (UDM
+  showed it online), but no traffic (idletime ~13 h, no ARP/ping, HA "Cannot connect ... :80").
+- Fixed 11-28 20:35 with ONE UDM kick (user asked): back in ~10 s, API OK, HA recovered, no
+  re-provisioning needed. Diagnose: UDM `idletime` + frozen tx/rx counters vs a working unit.
+- User's choice: wait and see. If it recurs, offered an auto-fix (kick only a unit that is
+  associated but silent > 1 h). Otherwise the standing rule stays: don't kick the heat pumps.
+
 ## auth VM 117 (built 2026-11-28; central login + dashboard, apps not installed yet)
 - VM 117 "auth": Ubuntu 26.04.1 minimal (same autoinstall seed process as 116), 2 vCPU host, 3 GB
   (balloon 0), 32 GB thin on `VM`, onboot startup order=2 (after adguard). Servers VLAN 10,
