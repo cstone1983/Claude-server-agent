@@ -30,7 +30,7 @@ STATUS=/var/lib/pbs-offsite-sync.status
 # Full speed at night, 10 Mbps (1220 KiB/s) from 04:30 to 23:00. Override for a manual run, e.g. BWLIMIT=off.
 BWLIMIT="${BWLIMIT:-04:30,1220k 23:00,off}"
 OPTS=(--bwlimit "$BWLIMIT" --transfers 8 --checkers 16 --tpslimit 8 --drive-chunk-size 32M
-      --retries 5 --low-level-retries 20 --stats 10m --stats-one-line)
+      --fast-list --retries 5 --low-level-retries 20 --stats 10m --stats-one-line)
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 report() { if [ -x /usr/local/sbin/backup-report ]; then /usr/local/sbin/backup-report pbs-offsite "$1" "$2" || true; fi; }
