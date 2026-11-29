@@ -618,6 +618,18 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 - Space: SAN pool 11.34 TB, volume `fileshare` 5 TB thin (~0.5 TB written) -> ~6.3 TB unallocated;
   the volume can be grown online (SAN volume, iSCSI rescan, pvresize, VM disk, guest fs).
 
+## Proxmox DNS via AdGuard (2026-11-29)
+- Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"
+  errors on several nights (UDM DNS under load). Now `pvesh set /nodes/starwars/dns --dns1
+  10.10.11.116 --dns2 10.10.10.1 --search local` (resolv.conf backup /root/resolv.conf.bak-*).
+- 116.fw: DNS 53 udp/tcp allowed from 10.10.10.15 only (backup /root/116.fw.bak-*).
+- AdGuard client "proxmox" (10.10.10.15 + MAC): own settings, filtering/safebrowsing/parental/
+  safe search OFF, no blocked services - blocking never touches backups/updates.
+- At Proxmox boot AdGuard (VM 116) isn't up yet: lookups fall back to the router (slower at first).
+- Undo: `pvesh set /nodes/starwars/dns --dns1 10.10.10.1 --delete dns2`.
+- Backups 2026-11-28 night: 14/14 VMs OK (117 first time), verify job 11-29 OK, recovery kit OK,
+  off-site catch-up still running (last complete sync night of 11-26).
+
 ## Disaster-recovery kit on Google Drive (2026-11-28)
 - `drive:Proxmox-recovery/` (plain Drive folder, next to the encrypted `_pbs-datastore`):
   `recovery-kit-latest.tar.gz.gpg` + 14 dated copies, `recovery-secret-key-PASSPHRASE-PROTECTED.asc`,
