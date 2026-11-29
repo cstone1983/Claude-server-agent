@@ -5,7 +5,7 @@
 # case-insensitive, # comments). Run every 30 s by unifi-autoblock.timer.
 # Undo: remove the name from the conf (or stop the timer) and unblock the MACs in the
 # UniFi app (Client Devices -> blocked), or: unifi POST net:cmd/stamgr '{"cmd":"unblock-sta","mac":"..."}'
-import json, subprocess, sys
+import json, os, subprocess, sys
 
 CONF = "/etc/unifi-autoblock.conf"
 
@@ -22,11 +22,28 @@ except FileNotFoundError:
 if not names:
     sys.exit(0)
 
+# The UDM sometimes answers 500/502/503, an empty or cut-off reply, or not at all (reboots,
+# Network app restarts). A one-off miss only skips one 30 s check, so it is logged but not a
+# failure; the unit fails (-> server alert) only after FAIL_AFTER seconds of misses in a row.
+STATE = "/run/unifi-autoblock.fail-since"
+FAIL_AFTER = 600
 try:
     online = json.loads(unifi("GET", "net:stat/sta"))["data"]
 except Exception as e:
-    print(f"could not read clients: {e}", flush=True)
-    sys.exit(1)
+    import time
+    now = time.time()
+    try:
+        since = float(open(STATE).read())
+    except Exception:
+        since = now
+        open(STATE, "w").write(str(now))
+    mins = (now - since) / 60
+    print(f"could not read clients ({mins:.0f} min in a row): {str(e)[:150]}", flush=True)
+    sys.exit(1 if now - since >= FAIL_AFTER else 0)
+try:
+    os.remove(STATE)
+except FileNotFoundError:
+    pass
 
 for c in online:
     ids = {(c.get("hostname") or "").lower(), (c.get("name") or "").lower()} - {""}

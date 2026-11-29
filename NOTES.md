@@ -671,6 +671,9 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
   every 30 s by `unifi-autoblock.timer`: blocks any online client whose hostname or alias is listed
   in `/etc/unifi-autoblock.conf` (names kept on the server only), logs + server-notify.
 - Undo: remove the name / `systemctl disable --now unifi-autoblock.timer`, unblock MACs in UniFi.
+- 2026-11-29: the watcher now tolerates UDM hiccups (500/502/503, empty/cut-off replies, unreachable):
+  logged only; it fails (alert) after 10 min of misses in a row. Cause of the alert spam: UDM rebooted
+  2026-11-28 07:08 (likely auto-update) and its Network app/CPU (~50%, load 2.7) errs now and then.
 
 ## Update round 2026-11-26 (all servers)
 - Packages on all Linux servers except HA (updates itself). Proxmox: 67 + 6 new, pve-manager
