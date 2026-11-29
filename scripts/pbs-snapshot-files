@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# pbs-snapshot-files: list every datastore-relative file the NEWEST backup of each given VM needs
+# (its snapshot folder + group owner file + every chunk its indexes reference), read from the
+# LOCAL PBS datastore's index files. Used to download just those files from the off-site copy.
+#   pbs-snapshot-files [--sizes] VMID[:SNAPSHOT-TIME]...   (--sizes: per-VM and total sizes)
+import os, sys
+DS = "/mnt/pve-backups/pbs"
+args = sys.argv[1:]; sizes = "--sizes" in args; ids = [a for a in args if a != "--sizes"]
+
+def chunks_of(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    body = data[4096:]                              # both index types have a 4096-byte header
+    if path.endswith(".fidx"):
+        return [body[i:i+32].hex() for i in range(0, len(body) - len(body) % 32, 32)]
+    if path.endswith(".didx"):                      # entries: 8-byte end offset + 32-byte digest
+        return [body[i+8:i+40].hex() for i in range(0, len(body) - len(body) % 40, 40)]
+    return []
+
+files, allchunks = [], set()
+for arg in ids:                                    # VMID or VMID:SNAPSHOT-TIME
+    vid, _, want = arg.partition(":")
+    g = f"vm/{vid}"
+    snaps = sorted(d for d in os.listdir(os.path.join(DS, g)) if d[:2] == "20")
+    if want and want not in snaps:
+        sys.exit(f"snapshot {g}/{want} is not in the local datastore")
+    snap = f"{g}/{want or snaps[-1]}"
+    if os.path.exists(os.path.join(DS, g, "owner")): files.append(f"{g}/owner")
+    mine = set()
+    for fn in sorted(os.listdir(os.path.join(DS, snap))):
+        files.append(f"{snap}/{fn}")
+        if fn.endswith((".fidx", ".didx")):
+            mine.update(chunks_of(os.path.join(DS, snap, fn)))
+    if sizes:
+        sz = sum(os.path.getsize(f"{DS}/.chunks/{c[:4]}/{c}") for c in mine if os.path.exists(f"{DS}/.chunks/{c[:4]}/{c}"))
+        print(f"{vid} {snap} chunks={len(mine)} size_gb={sz/1e9:.1f}")
+    allchunks |= mine
+if sizes:
+    tot = sum(os.path.getsize(f"{DS}/.chunks/{c[:4]}/{c}") for c in allchunks if os.path.exists(f"{DS}/.chunks/{c[:4]}/{c}"))
+    print(f"TOTAL unique chunks={len(allchunks)} size_gb={tot/1e9:.1f}")
+else:
+    for f in files: print(f)
+    for c in sorted(allchunks): print(f".chunks/{c[:4]}/{c}")

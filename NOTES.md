@@ -618,6 +618,28 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 - Space: SAN pool 11.34 TB, volume `fileshare` 5 TB thin (~0.5 TB written) -> ~6.3 TB unallocated;
   the volume can be grown online (SAN volume, iSCSI rescan, pvresize, VM disk, guest fs).
 
+## Backups: reliability goal + off-site restore test (2026-11-29)
+- User goal: every piece backed up, restore tested and working, alerts ONLY for real problems
+  with the actual uploaded files.
+- Trial off-site restore of VM 116 found 13 chunks of last night's backup missing on Drive while
+  its index was already there: rclone sync uploads alphabetically, so an interrupted/long run
+  leaves backups that look complete but are not. FIXED in `scripts/pbs-offsite-sync`: step 1
+  uploads .chunks first (copy, no deletes), step 2 syncs indexes + deletions, step 3 completeness
+  check (every local chunk on Drive; missing > 0 -> WARNING status + backup-report alert).
+  Installed by atomic rename while a run was active (old copy /root/pbs-offsite-sync.bak-20261129).
+- pbs-offsite-sync.service TimeoutStartSec 20h -> 72h (a long catch-up is not a failure).
+- `scripts/pve-offsite-restore-test --run "IDs"` + `scripts/pbs-snapshot-files`: downloads only
+  the given VMs' newest backups that are on Drive (snapshot files + referenced chunks, from local
+  indexes), registers a temp datastore offsite-test / storage pbs-offsite-test on ZFS
+  VM/offsite-restore-test, verifies, restores each VM to 9400+ID (tag offsite-restore-test,
+  link_down, USB/PCI removed, <=4 GB/4 cores, thin temp storage), boots + checks, deletes,
+  cleans up, reports (backup-report "offsite-restore-test"). Only 95xx tagged VMs / that dataset
+  are ever deleted. VM 9103 (old haos-restore-test) is NOT part of it.
+- Sizes (newest backups): fileserver 112 = 233 GB, other 13 VMs = 173 GB. Drive download ~79 Mbps
+  (48 transfers). Schedule: day 1 Mon 2026-11-30 08:00 = 13 VMs; day 2 Tue 2026-12-01 08:00 = 112
+  (one-time timers pve-offsite-restore-test-day1/2).
+- Next (proposed): monthly rotating restore test; keep alerts tied to file-level checks.
+
 ## Proxmox DNS via AdGuard (2026-11-29)
 - Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"
   errors on several nights (UDM DNS under load). Now `pvesh set /nodes/starwars/dns --dns1
