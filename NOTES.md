@@ -638,6 +638,12 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 - Sizes (newest backups): fileserver 112 = 233 GB, other 13 VMs = 173 GB. Drive download ~79 Mbps
   (48 transfers). Schedule: day 1 Mon 2026-11-30 08:00 = 13 VMs; day 2 Tue 2026-12-01 08:00 = 112
   (one-time timers pve-offsite-restore-test-day1/2).
+- 2026-11-29 14:19: catch-up sync finished (attempt 2/5 OK, 413G). offsite-verify: 162571 chunks +
+  142 snapshot files local, MISSING on Drive 0 (2036 old extras, removed by the next sync).
+- 2026-11-29 14:48 end-to-end trial VM 116 from Drive: download 2 GB/4 min (0 missing), verify OK,
+  restore 42 s, booted, AdGuardHome active -> PASS, cleaned up. Fix needed first: PBS refuses a
+  chunk store unless .chunks has all 65536 sub-folders, 0750, owner backup, plus .lock.
+- pbs-offsite-sync now uses --fast-list (Drive listing in a few requests, not ~65k at 8/s).
 - Next (proposed): monthly rotating restore test; keep alerts tied to file-level checks.
 
 ## Proxmox DNS via AdGuard (2026-11-29)

@@ -106,7 +106,18 @@ rep "DOWNLOAD: $((got/1024**3)) GB in $((dt/60)) min (~$(( got*8/1000000/(dt>0?d
 [ "$missing" = 0 ] || die "$missing backup files could not be downloaded from Google Drive (off-site copy incomplete) - rclone exit $drc"
 
 # ---- 2. register + verify
+# make the download look like a real PBS datastore: all 65536 chunk sub-folders, 0750, owned by
+# backup, plus the .lock file (PBS refuses a chunk store with other permissions)
+python3 - "$DSDIR/.chunks" <<'PYX'
+import os, sys
+base = sys.argv[1]
+for i in range(65536):
+    os.makedirs(os.path.join(base, f"{i:04x}"), exist_ok=True)
+PYX
+touch "$DSDIR/.lock"
 chown -R backup:backup "$DSDIR"
+chmod 755 "$DSDIR"; chmod 644 "$DSDIR/.lock"
+find "$DSDIR/.chunks" -type d -exec chmod 750 {} +
 proxmox-backup-manager datastore create "$PBSDS" "$DSDIR" --reuse-datastore true >>"$LOG" 2>&1 || die "PBS datastore create failed"
 for a in 'pve@pbs' 'pve@pbs!pve'; do proxmox-backup-manager acl update "/datastore/$PBSDS" DatastoreReader --auth-id "$a" >>"$LOG" 2>&1; done
 fp=$(sed -n '/^pbs: pbs-main/,/^$/s/^\s*fingerprint //p' /etc/pve/storage.cfg)
