@@ -1,0 +1,76 @@
+#!/bin/bash
+# pve-recovery-kit: nightly disaster-recovery kit for the Proxmox host, on Google Drive.
+#
+# Bundles everything needed to rebuild this host and read the off-site backups:
+#   - rclone config (Google Drive access + the two crypt passwords for gcrypt:_pbs-datastore)
+#   - Proxmox config (/etc/pve: VM configs, storage, firewall incl. ipsets, users, certs, keys)
+#   - PBS config (/etc/proxmox-backup), network, fstab, iSCSI, systemd units, custom scripts,
+#     root's config/secrets folders, plus a snapshot of package and disk layout info
+# and encrypts it to the user's recovery GPG key (public key only here; the secret key is
+# protected by a passphrase only the user knows - it is never stored on this host).
+#
+# Uploads to drive:Proxmox-recovery/ (plain Drive, NOT the crypt remote - the files are
+# already encrypted and must be downloadable from the Drive web page):
+#   recovery-kit-latest.tar.gz.gpg, recovery-kit-YYYY-MM-DD.tar.gz.gpg (14 kept),
+#   recovery-secret-key-PASSPHRASE-PROTECTED.asc, README-restore.md, fingerprint.txt
+# Timer: pve-recovery-kit.timer (20:15). Log: /var/log/pve-recovery-kit.log
+set -uo pipefail
+export RCLONE_CONFIG=/root/.config/rclone/rclone.conf
+KIT=/root/.config/recovery-kit
+export GNUPGHOME=$KIT/gnupg
+FPR=$(cat $KIT/fingerprint)
+DST=drive:Proxmox-recovery
+LOG=/var/log/pve-recovery-kit.log
+STATUS=/var/lib/pve-recovery-kit.status
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+report() { [ -x /usr/local/sbin/backup-report ] && /usr/local/sbin/backup-report recovery-kit "$1" "$2" || true; }
+fail() { log "FAILED: $*"; echo "FAILED $(date '+%F %T') $*" > "$STATUS"; report error "$*"; exit 1; }
+exec 9>/run/pve-recovery-kit.lock; flock -n 9 || exit 0
+umask 077
+W=$(mktemp -d /root/.recovery-kit-work.XXXX); trap 'rm -rf "$W"' EXIT
+log "=== recovery kit started"
+d=$(date +%F); name=recovery-kit-$d.tar.gz
+
+# system snapshot (text) for rebuilding
+mkdir -p "$W/system-info"
+{ pveversion -v; echo; hostnamectl; } > "$W/system-info/versions.txt" 2>&1
+dpkg --get-selections > "$W/system-info/dpkg-selections.txt" 2>&1
+{ ip -d addr; ip route; } > "$W/system-info/network.txt" 2>&1
+{ lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,SERIAL; zpool status; zfs list; pvs; vgs; lvs; pvesm status; } > "$W/system-info/disks.txt" 2>&1
+{ qm list; pct list; } > "$W/system-info/guests.txt" 2>&1
+systemctl list-timers --all --no-pager > "$W/system-info/timers.txt" 2>&1
+crontab -l > "$W/system-info/root-crontab.txt" 2>&1 || true
+
+tar -czf "$W/$name" --ignore-failed-read --warning=no-file-changed --exclude='root/.config/recovery-kit/gnupg/S.*' \
+  -C / etc/pve etc/proxmox-backup etc/network etc/hosts etc/hostname etc/resolv.conf etc/fstab \
+       etc/iscsi etc/systemd/system etc/sysctl.d etc/modules-load.d etc/modprobe.d etc/kernel \
+       etc/default/grub etc/apt/sources.list.d etc/cron.d etc/csa etc/backup-report.conf etc/lvm/lvm.conf \
+       etc/chrony usr/local/sbin usr/local/bin root/.config root/.ssh \
+  -C "$W" system-info 2>>"$LOG" || [ $? -eq 1 ] || fail "tar failed"
+size=$(du -h "$W/$name" | cut -f1)
+gpg --batch --yes --trust-model always --encrypt -r "$FPR" -o "$W/$name.gpg" "$W/$name" 2>>"$LOG" || fail "encryption failed"
+# check: encrypted to the recovery key and nothing readable left
+ENCKEY=$(gpg --batch --with-colons --list-keys "$FPR" | awk -F: '$1=="sub" && $12 ~ /e/ {print $5; exit}')
+[ -n "$ENCKEY" ] || fail "recovery key has no encryption subkey"
+# (gpg exits non-zero here because this host has no secret key - expected; only the packet list matters)
+pk=$(gpg --batch --list-packets "$W/$name.gpg" 2>&1 || true)
+grep -qi "keyid $ENCKEY" <<<"$pk" || fail "kit not encrypted to the recovery key ($ENCKEY)"
+shred -u "$W/$name"
+cp "$W/$name.gpg" "$W/recovery-kit-latest.tar.gz.gpg"
+cp $KIT/recovery-secret-key-PASSPHRASE-PROTECTED.asc "$W/"
+echo "$FPR" > "$W/fingerprint.txt"
+cp $KIT/README-restore.md "$W/" 2>/dev/null || true
+
+up() { rclone copy "$@" "$DST" --retries 5 --low-level-retries 20 >> "$LOG" 2>&1; }
+for f in "$name.gpg" recovery-kit-latest.tar.gz.gpg recovery-secret-key-PASSPHRASE-PROTECTED.asc fingerprint.txt README-restore.md; do
+  [ -f "$W/$f" ] || continue
+  up "$W/$f" || fail "upload of $f failed"
+done
+# keep 14 dated kits
+rclone delete "$DST" --include "recovery-kit-20*.tar.gz.gpg" --min-age 15d >> "$LOG" 2>&1 || true
+# verify the upload: same size on Drive
+rs=$(rclone lsjson "$DST/recovery-kit-latest.tar.gz.gpg" 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["Size"])' 2>/dev/null)
+ls=$(stat -c %s "$W/recovery-kit-latest.tar.gz.gpg")
+[ "$rs" = "$ls" ] || fail "uploaded kit size mismatch ($rs vs $ls)"
+msg="recovery kit $d ($size compressed) encrypted and uploaded to Google Drive Proxmox-recovery/"
+log "=== done: $msg"; echo "OK $(date '+%F %T') $msg" > "$STATUS"; report ok "$msg"

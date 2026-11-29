@@ -618,6 +618,23 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 - Space: SAN pool 11.34 TB, volume `fileshare` 5 TB thin (~0.5 TB written) -> ~6.3 TB unallocated;
   the volume can be grown online (SAN volume, iSCSI rescan, pvresize, VM disk, guest fs).
 
+## Disaster-recovery kit on Google Drive (2026-11-28)
+- `drive:Proxmox-recovery/` (plain Drive folder, next to the encrypted `_pbs-datastore`):
+  `recovery-kit-latest.tar.gz.gpg` + 14 dated copies, `recovery-secret-key-PASSPHRASE-PROTECTED.asc`,
+  `fingerprint.txt`, `README-restore.md` (step-by-step restore, no secrets).
+- Kit = /etc/pve, /etc/proxmox-backup, network, fstab, iSCSI, systemd units, /usr/local/sbin+bin,
+  /root/.config (rclone.conf with the crypt passwords, eql, ...), /root/.ssh, + system-info
+  (versions, packages, disks, guests, timers). Encrypted (GPG) to the user's recovery key.
+- Recovery key: created on a one-time LAN page (2026-11-28, on auth:8765, removed); its secret key
+  is protected by the user's passphrase (never stored on any server, Claude never saw it).
+  Proxmox holds only the public key: /root/.config/recovery-kit/ (keyring gnupg/, fingerprint).
+- `scripts/pve-recovery-kit` + .service/.timer (20:15 daily), log /var/log/pve-recovery-kit.log,
+  reports to backup-report as "recovery-kit". First run OK 2026-11-28 (3.2 MB).
+- To restore you need: the Google account + the passphrase. To change the passphrase: make a new
+  key (same one-time page approach), replace recovery-public.asc + the protected secret key +
+  fingerprint in /root/.config/recovery-kit/, re-import the public key.
+- The old `_host-config/` folder (pve-offsite-backup, last 2026-11-09) is superseded.
+
 ## Heat pump adapter freeze (2026-11-28) - watching
 - HP Basement (Fujitsu Airstage adapter, IoT) froze ~07:30 on 11-28: still associated on Wi-Fi (UDM
   showed it online), but no traffic (idletime ~13 h, no ARP/ping, HA "Cannot connect ... :80").

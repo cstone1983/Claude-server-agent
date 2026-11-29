@@ -1,0 +1,9 @@
+[Unit]
+Description=Build the encrypted disaster-recovery kit and upload it to Google Drive
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pve-recovery-kit
+TimeoutStartSec=1h
+Nice=10
