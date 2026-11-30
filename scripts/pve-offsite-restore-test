@@ -126,7 +126,8 @@ pvesm add pbs "$STORE" --server 127.0.0.1 --datastore "$PBSDS" --username 'pve@p
      --prune-backups keep-all=1 >>"$LOG" 2>&1 || die "PVE storage add failed"
 log "verifying the downloaded copy"; t0=$SECONDS
 proxmox-backup-manager verify "$PBSDS" > /tmp/ort-verify.log 2>&1; vrc=$?
-verr=$(grep -ciE "failed|corrupt|error" /tmp/ort-verify.log); cat /tmp/ort-verify.log >> "$LOG"; rm -f /tmp/ort-verify.log
+# count real problems only: PBS prints "(0 errors)" on every good snapshot
+verr=$(grep -iE "failed|corrupt|error" /tmp/ort-verify.log | grep -vc "(0 errors)"); cat /tmp/ort-verify.log >> "$LOG"; rm -f /tmp/ort-verify.log
 if [ $vrc = 0 ] && [ "$verr" = 0 ]; then vres=OK; else vres="PROBLEMS ($verr error lines, exit $vrc)"; fi
 rep "VERIFY of the downloaded copy: $vres ($(((SECONDS-t0)/60)) min)"
 
@@ -161,7 +162,7 @@ for id in $VMS; do
     if qm agent "$tid" ping >/dev/null 2>&1; then
       hn=$(qm agent "$tid" get-host-name 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("host-name",""))' 2>/dev/null)
       os=$(qm agent "$tid" get-osinfo 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("pretty-name",""))' 2>/dev/null)
-      sr=""; for _ in $(seq 12); do
+      sr=""; for _ in $(seq 36); do   # up to ~6 min: big VMs (voice) take a while to finish starting
         sr=$(qm guest exec "$tid" --timeout 30 -- systemctl is-system-running 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("out-data","").strip())' 2>/dev/null)
         [ "$sr" = starting ] || break; sleep 10; done
       case $id in
