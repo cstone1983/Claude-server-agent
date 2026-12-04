@@ -645,6 +645,14 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
   chunk store unless .chunks has all 65536 sub-folders, 0750, owner backup, plus .lock.
 - pbs-offsite-sync now uses --fast-list (Drive listing in a few requests, not ~65k at 8/s).
 - Next (proposed): monthly rotating restore test; keep alerts tied to file-level checks.
+- 2026-11-30/12-01 full off-site test: all 14 backed-up VMs restored from Drive and booted
+  (13 PASS, voice WARN = still starting at 2 min; wait now 6 min). 104 CPU-Share is not backed up.
+- 2026-12-04 isolated app test (scripts/isolated-restore-test/): Solar-Calc 100 + n8n 102 (Solar's
+  Postgres relay on 5433) restored from local PBS as 9500/9502 onto a runtime-only bridge vmbr99
+  (no physical port, no host IP; host reaches it only from netns `isotest`, where netsvc.py hands
+  out the usual IPs by MAC and answers DNS for n8n.localdomain, NXDOMAIN for the rest). Result
+  11/11 PASS: website 200, /api/health db ok (solar_ro), newest rows = backup time (02:30Z).
+  Test VMs + bridge removed afterwards. Re-run: /root/isolated-restore-test/run.sh on Proxmox.
 
 ## Proxmox DNS via AdGuard (2026-11-29)
 - Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"
