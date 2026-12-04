@@ -654,6 +654,26 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
   11/11 PASS: website 200, /api/health db ok (solar_ro), newest rows = backup time (02:30Z).
   Test VMs + bridge removed afterwards. Re-run: /root/isolated-restore-test/run.sh on Proxmox.
 
+## Backup inventory (2026-12-04)
+
+| What | Job | Where it goes | Kept | Status 12-04 |
+|---|---|---|---|---|
+| All VMs except 104 | PBS 21:30 (vzdump) | local PBS -> Google Drive 23:00 (rclone crypt mirror) | 1 daily, 1 weekly, 2 monthly | OK; all restore-tested 11-30/12-01 |
+| File server share | inside VM 112 backup (scsi2) | as above | as above | OK; old SAN file job retired |
+| Solar DB + 23 workflows | n8n "Solar Backup" 02:30 | Drive AI Projects/Claude/Backups/Solar Prediction | 3 daily, 2 weekly, all monthly | OK; manual restore check workflow exists |
+| Starhaul DB (finance VM) | starhaul-backup 03:15 UTC + n8n "Starhaul off-site backup" | local dump + Drive Backup/Starhaul (weekly restore test) | 7d/4w/6m | OK (restic part not set up, Drive copy is the off-site one) |
+| SSH Sync DB | n8n VM sshsync-backup 03:15 | /var/backups/sshsync on n8n | 14 days | OK. Old cron on finance VM fails nightly (server moved) |
+| Blog (Forgejo, stats, admin, config) | blog-backup 03:00 | /var/backups/blog on blog VM | 14 daily, 8 weekly | OK, self-checking |
+| Authentik DB | authentik-db-dump 21:00 | /var/backups/authentik on auth VM | 7 days | OK |
+| Home Assistant | HA automatic ~05:30 | HA local; HA Cloud (latest only); Google Drive Backup add-on installed | HA settings | OK 12-03 |
+| Proxmox host config | none | - | - | GAP |
+| CPU-Share VM 104 | none | - | - | GAP (decide) |
+| Thermostat Pi (SD card) | none | - | - | GAP |
+
+Alerts: n8n "Backup Alerts" (webhook + 07:30 dead-man for proxmox-vzdump, pbs-offsite; fileserver-files
+removed 12-04). It did alert every morning 11-28..12-04 for the stopped file job. Other jobs above
+report only via their own channels (Solar/Starhaul workflows: Telegram/email) or not at all.
+
 ## Proxmox DNS via AdGuard (2026-11-29)
 - Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"
   errors on several nights (UDM DNS under load). Now `pvesh set /nodes/starwars/dns --dns1
