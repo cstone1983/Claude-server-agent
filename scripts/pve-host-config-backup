@@ -1,0 +1,68 @@
+#!/bin/bash
+# pve-host-config-backup: nightly backup of the Proxmox host's OWN setup into the local PBS
+# (group host/proxmox-config), so it reaches Google Drive with the 23:00 off-site sync.
+# Archives:
+#   etc.pxar       /etc incl. /etc/pve (cluster config: VM configs, storage.cfg, firewall,
+#                  users, jobs, certificates, priv/ keys), network/interfaces, proxmox-backup/
+#   root.pxar      /root (rclone.conf, recovery kit, notes, helper dirs)
+#   usr-local.pxar /usr/local (all custom scripts)
+#   system.pxar    config.db copy (pmxcfs database) + system facts: packages, disks, ZFS,
+#                  LVM, versions, systemd timers
+# Then it PROVES the backup: restores usr-local.pxar and system.pxar from PBS to a temp dir,
+# compares usr-local with the live /usr/local and checks the restored config.db.
+# Restore: see the "Proxmox host config backup" section in NOTES.md of the repo.
+# Timer: pve-host-config-backup.timer (21:00, before the 21:30 VM backup).
+# Log: /var/log/pve-host-config-backup.log  Status: /var/lib/pve-host-config-backup.status
+set -u
+LOG=/var/log/pve-host-config-backup.log; STATUS=/var/lib/pve-host-config-backup.status
+GROUP=host/proxmox-config
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+report() { if [ -x /usr/local/sbin/backup-report ]; then /usr/local/sbin/backup-report proxmox-config "$1" "$2" || true; fi; }
+T=$(mktemp -d /tmp/hostcfg.XXXX)
+trap 'rm -rf "$T"' EXIT
+fail() { log "FAILED: $*"; echo "FAILED $(date '+%F %T') $*" > "$STATUS"; report error "Proxmox host config backup: $*"; exit 1; }
+
+exec 9>/run/pve-host-config-backup.lock
+flock -n 9 || { echo "already running" >&2; exit 0; }
+log "=== host config backup started"
+
+# system facts + a consistent copy of the cluster config database
+S="$T/system"; mkdir -p "$S"
+sqlite3 /var/lib/pve-cluster/config.db ".backup '$S/config.db'" || fail "could not copy config.db"
+{ pveversion -v; echo; proxmox-backup-manager versions 2>/dev/null; } > "$S/versions.txt" 2>&1
+dpkg --get-selections > "$S/dpkg-selections.txt"
+apt-mark showmanual > "$S/apt-manual.txt" 2>/dev/null
+{ lsblk -o NAME,SIZE,TYPE,FSTYPE,UUID,MOUNTPOINT; echo; blkid; } > "$S/disks.txt" 2>&1
+{ zpool status; echo; zpool list -v; echo; zfs list -o name,used,avail,refer,mountpoint,volsize; } > "$S/zfs.txt" 2>&1
+{ pvs; echo; vgs; echo; lvs -a; } > "$S/lvm.txt" 2>&1
+{ ip -d addr; echo; ip route; echo; bridge vlan show; } > "$S/network-live.txt" 2>&1
+systemctl list-timers --all --no-pager > "$S/timers.txt" 2>&1
+systemctl list-unit-files --state=enabled --no-pager > "$S/enabled-units.txt" 2>&1
+{ qm list; echo; pvesm status; } > "$S/vms-storage.txt" 2>&1
+crontab -l > "$S/root-crontab.txt" 2>/dev/null || true
+
+export PBS_REPOSITORY='pve@pbs!pve@127.0.0.1:main'
+PBS_PASSWORD="$(cat /etc/pve/priv/storage/pbs-main.pw)"
+PBS_FINGERPRINT="$(proxmox-backup-manager cert info | sed -n 's/^Fingerprint (sha256): //p')"
+export PBS_PASSWORD PBS_FINGERPRINT
+
+proxmox-backup-client backup \
+  etc.pxar:/etc root.pxar:/root usr-local.pxar:/usr/local system.pxar:"$S" \
+  --include-dev /etc/pve --backup-type host --backup-id proxmox-config \
+  --exclude /root/.cache >> "$LOG" 2>&1 || fail "proxmox-backup-client backup failed (see $LOG)"
+
+# prove it: restore two archives from the newest snapshot and check them
+R="$T/restore"; mkdir -p "$R/usr-local" "$R/system"
+proxmox-backup-client restore "$GROUP" usr-local.pxar "$R/usr-local" >> "$LOG" 2>&1 || fail "test restore of usr-local.pxar failed"
+proxmox-backup-client restore "$GROUP" system.pxar "$R/system" >> "$LOG" 2>&1 || fail "test restore of system.pxar failed"
+rm -f "$R/usr-local/.pxarexclude-cli"     # PBS writes the --exclude list into each archive
+ndiff=$(diff -rq /usr/local "$R/usr-local" 2>&1 | grep -v __pycache__ | wc -l)
+[ "$ndiff" -eq 0 ] || { diff -rq /usr/local "$R/usr-local" 2>&1 | head -10 >> "$LOG"; fail "restored /usr/local differs from live ($ndiff differences)"; }
+[ "$(sqlite3 "$R/system/config.db" 'pragma integrity_check')" = ok ] || fail "restored config.db failed its integrity check"
+nvm=$(sqlite3 "$R/system/config.db" "select count(*) from tree where name like '%.conf' and parent in (select inode from tree where name='qemu-server')")
+proxmox-backup-client list "$GROUP" --output-format text >/dev/null 2>&1 || true
+
+msg="Proxmox host config backed up and test-restored OK ($(du -sh /etc /root /usr/local 2>/dev/null | awk '{print $1}' | paste -sd+ -) ; config.db holds $nvm VM configs)"
+log "=== done: $msg"
+echo "OK $(date '+%F %T') $msg" > "$STATUS"
+report ok "$msg"

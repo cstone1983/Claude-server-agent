@@ -666,13 +666,27 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 | Blog (Forgejo, stats, admin, config) | blog-backup 03:00 | /var/backups/blog on blog VM | 14 daily, 8 weekly | OK, self-checking |
 | Authentik DB | authentik-db-dump 21:00 | /var/backups/authentik on auth VM | 7 days | OK |
 | Home Assistant | HA automatic ~05:30 | HA local; HA Cloud (latest only); Google Drive Backup add-on installed | HA settings | OK 12-03 |
-| Proxmox host config | none | - | - | GAP |
-| CPU-Share VM 104 | none | - | - | GAP (decide) |
-| Thermostat Pi (SD card) | none | - | - | GAP |
+| Proxmox host config | pve-host-config-backup 21:00 (self test-restore) | PBS host/proxmox-config -> Drive | PBS prune | OK from 12-04 |
+| CPU-Share VM 104 | none | - | - | not needed (owner's call 12-04) |
+| Thermostat Pi (SD card) | none | - | - | not needed (owner's call 12-04) |
 
-Alerts: n8n "Backup Alerts" (webhook + 07:30 dead-man for proxmox-vzdump, pbs-offsite; fileserver-files
-removed 12-04). It did alert every morning 11-28..12-04 for the stopped file job. Other jobs above
+Alerts: n8n "Backup Alerts" (webhook + 07:30 dead-man for proxmox-config, proxmox-vzdump, pbs-offsite;
+fileserver-files removed 12-04). It did alert every morning 11-28..12-04 for the stopped file job. Other jobs above
 report only via their own channels (Solar/Starhaul workflows: Telegram/email) or not at all.
+
+### Proxmox host config backup (2026-12-04)
+scripts/pve-host-config-backup (+ .service/.timer, 21:00). Archives in PBS group host/proxmox-config:
+etc.pxar (/etc incl. /etc/pve via --include-dev), root.pxar, usr-local.pxar, system.pxar (config.db
+copy + packages/disks/ZFS/LVM/network/timers facts). Each run test-restores usr-local + system from
+PBS, diffs /usr/local and integrity-checks config.db; reports source proxmox-config. First run
+12-04: all 16 VM configs, storage.cfg, cluster.fw, jobs.cfg, interfaces, datastore.cfg and
+rclone.conf restored byte-identical.
+Restore on a rebuilt host (after installing Proxmox VE + PBS and re-attaching the datastore, or
+downloading it from Drive with the recovery kit):
+  export PBS_REPOSITORY='<user>@pbs!<token>@127.0.0.1:main' PBS_PASSWORD=... PBS_FINGERPRINT=...
+  proxmox-backup-client restore host/proxmox-config etc.pxar /root/restore/etc   (also root, usr-local, system)
+  then copy back selectively: network/interfaces, pve/*.cfg, pve/firewall, pve/qemu-server/*.conf,
+  proxmox-backup/, systemd units, /usr/local; system/ shows packages + disk layout to rebuild.
 
 ## Proxmox DNS via AdGuard (2026-11-29)
 - Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the Proxmox host's own configuration to Proxmox Backup Server (and test-restore it)
+After=proxmox-backup-proxy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pve-host-config-backup
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle
