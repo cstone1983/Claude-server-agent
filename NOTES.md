@@ -1080,6 +1080,14 @@ Only rules scoped to them by name or tag apply.
       (18G COW, VG has 20G free), mounts it read-only and runs
       proxmox-backup-client (host/fileserver-share, metadata change detection)
       with the pbs-main token. VMs 101 and 106 were added to the 21:30 job too.
+      **2026-12-04: retired.** Around 11-27 the share moved off the SAN to a local
+      1 TB disk (VM:vm-112-disk-1, scsi2, ext4 at /srv/share; the SAN disk is now
+      unused0 and VG eql-fileshare is gone). scsi2 is in the nightly 21:30 VM
+      backup (every vm/112 snapshot has drive-scsi2.img.fidx), and that backup
+      passed the 2026-12-01 off-site restore test. The old timer had been stopped
+      on 11-27 without a note; re-running it failed ("VG eql-fileshare not found"),
+      so pve-fileserver-backup.timer is now disabled. Old host/fileserver-share
+      snapshots (to 11-27) age out with the normal prune.
 - [~] **PBS off-site:** /usr/local/sbin/pbs-offsite-sync (timer 23:00) rclone-syncs
       /mnt/pve-backups/pbs to gcrypt:_pbs-datastore. PBS prune moved to 12:30,
       GC to 13:00 (never during the sync). **Retire the old 23:30 vzdump job +
