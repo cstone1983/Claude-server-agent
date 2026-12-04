@@ -8,6 +8,7 @@
 #     backup server, website + database checked, deleted (/root/isolated-restore-test/run.sh).
 #  3. One combined report to n8n (source restore-test-monthly): Telegram on pass and on failure.
 # pve-monthly-restore-test --dry-run   shows which VMs the next run would test
+# pve-monthly-restore-test --all       test EVERY backed-up VM now (rotation not advanced)
 # Log: /var/log/pve-monthly-restore-test.log  State (next line): /var/lib/pve-monthly-restore-test.next
 set -u
 CONF=/etc/pve-monthly-restore-test.conf; NEXT=/var/lib/pve-monthly-restore-test.next
@@ -29,9 +30,11 @@ vms=""; skipped=""
 for v in ${ROT[$i]}; do echo "$backed" | grep -qx "$v" && vms="$vms $v" || skipped="$skipped $v"; done
 for v in $backed; do case "$listed" in *" $v "*) ;; *) vms="$vms $v"; log "VM $v is on no rotation line: added to this run";; esac; done
 vms=$(echo $vms)
-[ "${1:-}" = --dry-run ] && { echo "would test line $((i+1))/$n: $vms${skipped:+ (skipped:$skipped)}"; exit 0; }
+ALL=0; if [ "${1:-}" = --all ] || [ "${2:-}" = --all ]; then ALL=1; vms=$(echo $backed); skipped=""; fi
+[ "${1:-}" = --dry-run ] && { [ $ALL = 1 ] && echo "would test ALL: $vms" && exit 0; echo "would test line $((i+1))/$n: $vms${skipped:+ (skipped:$skipped)}"; exit 0; }
 LOCKREF=/run/pve-monthly-restore-test.started; touch "$LOCKREF"
-log "=== monthly restore test: line $((i+1))/$n -> VMs: $vms${skipped:+ (skipped, no backup:$skipped)}"
+[ $ALL = 1 ] && log "=== FULL restore test (all backed-up VMs, rotation unchanged): $vms"
+[ $ALL = 1 ] || log "=== monthly restore test: line $((i+1))/$n -> VMs: $vms${skipped:+ (skipped, no backup:$skipped)}"
 
 # 1. off-site restore test (it reports its own result as offsite-restore-test too)
 orc=0
@@ -50,8 +53,8 @@ ires=$(tail -n +$((start+1)) "$ISOLOG" 2>/dev/null | grep -oE 'RESULT: [0-9]+ pa
 ifail=$(echo "$ires" | grep -oE '[0-9]+ failed' | cut -d' ' -f1)
 log "app part: rc=$irc ${ires:-no result}"
 
-echo $(( (i+1) % n )) > "$NEXT"
-summary="Monthly restore test: off-site [$vms] -> ${ostate:-?} ${ores:-no status}; Solar app test (website + database, sealed network) -> ${ires:-no result}${skipped:+; skipped (no backup):$skipped}"
+[ $ALL = 1 ] || echo $(( (i+1) % n )) > "$NEXT"
+summary="$([ $ALL = 1 ] && echo Full || echo Monthly) restore test: off-site [$vms] -> ${ostate:-?} ${ores:-no status}; Solar app test (website + database, sealed network) -> ${ires:-no result}${skipped:+; skipped (no backup):$skipped}"
 if [ "$orc" = 0 ] && [ "$ostate" = OK ] && [ "$irc" = 0 ] && [ "${ifail:-1}" = 0 ]; then
   log "=== PASS: $summary"; report ok "$summary"
 else
