@@ -662,7 +662,7 @@ is already paired, adb at /usr/bin/adb on jessy-desktop).
 | File server share | inside VM 112 backup (scsi2) | as above | as above | OK; old SAN file job retired |
 | Solar DB + 23 workflows | n8n "Solar Backup" 02:30 | Drive AI Projects/Claude/Backups/Solar Prediction | 3 daily, 2 weekly, all monthly | OK; manual restore check workflow exists |
 | Starhaul DB (finance VM) | starhaul-backup 03:15 UTC + n8n "Starhaul off-site backup" | local dump + Drive Backup/Starhaul (weekly restore test) | 7d/4w/6m | OK (restic part not set up, Drive copy is the off-site one) |
-| SSH Sync DB | n8n VM sshsync-backup 03:15 | /var/backups/sshsync on n8n | 14 days | OK. Old cron on finance VM fails nightly (server moved) |
+| SSH Sync DB | n8n VM sshsync-backup 03:15 | /var/backups/sshsync on n8n | 14 days | OK. Old finance-VM cron removed 12-04 (copy in /root there) |
 | Blog (Forgejo, stats, admin, config) | blog-backup 03:00 | /var/backups/blog on blog VM | 14 daily, 8 weekly | OK, self-checking |
 | Authentik DB | authentik-db-dump 21:00 | /var/backups/authentik on auth VM | 7 days | OK |
 | Home Assistant | HA automatic ~05:30 | HA local; HA Cloud (latest only); Google Drive Backup add-on installed | HA settings | OK 12-03 |
@@ -687,6 +687,14 @@ downloading it from Drive with the recovery kit):
   proxmox-backup-client restore host/proxmox-config etc.pxar /root/restore/etc   (also root, usr-local, system)
   then copy back selectively: network/interfaces, pve/*.cfg, pve/firewall, pve/qemu-server/*.conf,
   proxmox-backup/, systemd units, /usr/local; system/ shows packages + disk layout to rebuild.
+
+### Monthly restore test (from 2026-12-07)
+scripts/pve-monthly-restore-test (+ .conf -> /etc, .service/.timer: first Monday 08:00).
+Rotates 4 lines of VMs (102 103 116 117 / 112 / 101 106 113 114 / 100 107 110 111 115), each
+tested from Google Drive via pve-offsite-restore-test; unlisted backed-up VMs are added
+automatically. Then runs the sealed-network Solar app test. Reports restore-test-monthly:
+Telegram on PASS (short) and on any problem; 07:30 check alerts if no OK in 37 days.
+`pve-monthly-restore-test --dry-run` shows the next line. One-time day1/day2 timers disabled.
 
 ## Proxmox DNS via AdGuard (2026-11-29)
 - Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"

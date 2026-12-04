@@ -1,0 +1,8 @@
+[Unit]
+Description=Monthly restore test: rotating VMs from Google Drive + Solar app test in a sealed network
+After=proxmox-backup-proxy.service pve-cluster.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pve-monthly-restore-test
+TimeoutStartSec=14h
