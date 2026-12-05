@@ -49,7 +49,9 @@ if [ -n "$last" ]; then
   a=$(age_h $end)
   { [ "$st" = "OK" ] && [ "$a" -le 26 ]; } && say OK backups "VM backup (PBS) OK, ${a}h ago" || say ALERT backups "VM backup: last run '$st', ${a}h ago"
 fi
-for f in /var/lib/pbs-offsite-sync.status:off-site /var/lib/pve-fileserver-backup.status:file-server; do
+# file-server entry removed 2026-12-05: pve-fileserver-backup was retired on 2026-12-04 (the share data is
+# on VM 112's own disk scsi2, inside the nightly PBS VM backup checked above)
+for f in /var/lib/pbs-offsite-sync.status:off-site; do
   file=${f%%:*}; name=${f#*:}
   [ -f "$file" ] || { say WARN backups "$name status file missing"; continue; }
   line=$(head -1 "$file"); a=$(age_h $(stat -c %Y "$file"))
