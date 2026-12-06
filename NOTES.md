@@ -798,6 +798,16 @@ Result 2026-12-06 (nothing installed):
   **UDM disk (8 TB, slot 1, single disk) "at risk": 113 bad sectors, 94% full - replace / add a 2nd.**
 - Dell R630: BIOS 2.19.0 (2023-12), iDRAC 2.86 (believed to be the final releases).
 
+## Reboot alerts (v0.1.32, 2026-12-06)
+- Hub watcher sends ONE Telegram "⚠️ <server> needs a reboot (updates installed)" when a server's
+  reboot_required has lasted 30 min (`alerts.reboot_after_min`, default 30, -1 = off), and a
+  "✅ Resolved" after the reboot. Quiet while the server is offline (rebooting); covers
+  ignore_servers (desktops) too. After a hub restart an open one is sent again once.
+- Agent: Proxmox running its pinned kernel (/etc/kernel/proxmox-boot-pin) does NOT report a reboot
+  when /run/reboot-required.pkgs lists only newer proxmox-kernel-* packages (the unused 7.0).
+- Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
+  both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
+
 ## Update round 2026-12-06 (everything except Proxmox kernel 7.0)
 - VMs: full-upgrade on all; reboots one at a time, each verified: jessy-desktop + Ubuntu-Anthony
   (gnome-shell; nobody logged in; jessy took ~4 min to come back), AI-recipes, Fileshare, solar
