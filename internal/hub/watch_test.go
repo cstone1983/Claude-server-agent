@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,5 +90,78 @@ func TestWatcherAlertsOnceAndResolves(t *testing.T) {
 	h.watch.runCheck(context.Background(), cfg.Alerts.Checks[0])
 	if !strings.Contains(last(), "ALERT SAN disk 8 failed") {
 		t.Fatalf("check alert missing: %q", last())
+	}
+}
+
+func TestWatcherRebootAlert(t *testing.T) {
+	var mu sync.Mutex
+	var msgs []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		b, _ := io.ReadAll(r.Body)
+		json.Unmarshal(b, &m)
+		if txt, _ := m["text"].(string); txt != "" {
+			mu.Lock()
+			msgs = append(msgs, txt)
+			mu.Unlock()
+		}
+		io.WriteString(w, `{"ok":true,"result":{}}`)
+	}))
+	defer api.Close()
+	old := telegramAPI
+	telegramAPI = api.URL
+	defer func() { telegramAPI = old }()
+
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "tg")
+	os.WriteFile(tok, []byte("1:x"), 0o600)
+	cfg := &Config{StateDir: filepath.Join(dir, "s"), AuditLog: filepath.Join(dir, "a.jsonl"), PublicURL: "https://agents.example.com",
+		Notify: NotifyConfig{Telegram: TelegramConfig{BotTokenFile: tok, ChatID: 1}},
+		Alerts: AlertsConfig{Enabled: true, IgnoreServers: []string{"desk"}}}
+	cfg.applyDefaults()
+	h, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.watch.start = time.Now().Add(-time.Hour)
+	h.store.Update(func(d *stateData) error {
+		d.Agents["a1"] = &AgentRec{ID: "a1", Name: "desk", LastSeen: time.Now()}
+		return nil
+	})
+	h.reg.conns["a1"] = &agentConn{id: "a1", closed: make(chan struct{})}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(msgs) }
+	last := func() string { mu.Lock(); defer mu.Unlock(); return msgs[len(msgs)-1] }
+	sample := func(reboot bool) {
+		var si sysInfo
+		json.Unmarshal([]byte(fmt.Sprintf(`{"disks":[],"failed_units":[],"reboot_required":%v}`, reboot)), &si)
+		h.metrics.add("a1", si, time.Now())
+	}
+
+	t0 := time.Now()
+	sample(true)
+	h.watch.evaluate(t0) // just appeared: quiet (update rounds reboot right away)
+	h.watch.evaluate(t0.Add(29 * time.Minute))
+	if count() != 0 {
+		t.Fatalf("alerted too early: %v", msgs)
+	}
+	h.watch.evaluate(t0.Add(31 * time.Minute)) // also covers ignore_servers
+	if count() != 1 || !strings.Contains(last(), "desk needs a reboot") {
+		t.Fatalf("expected one reboot alert: %v", msgs)
+	}
+	h.watch.evaluate(t0.Add(40 * time.Minute))
+	if count() != 1 {
+		t.Fatalf("alert repeated: %v", msgs)
+	}
+	// Rebooting: offline for a moment keeps the alert, no flap.
+	delete(h.reg.conns, "a1")
+	h.watch.evaluate(t0.Add(41 * time.Minute))
+	if count() != 1 {
+		t.Fatalf("flapped while offline: %v", msgs)
+	}
+	h.reg.conns["a1"] = &agentConn{id: "a1", closed: make(chan struct{})}
+	sample(false)
+	h.watch.evaluate(t0.Add(43 * time.Minute))
+	if count() != 2 || !strings.Contains(last(), "Resolved") {
+		t.Fatalf("expected resolved: %v", msgs)
 	}
 }

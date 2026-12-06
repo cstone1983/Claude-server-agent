@@ -102,7 +102,7 @@ func collectSystemInfo(ctx context.Context) SystemInfo {
 		}
 	}
 	_, err := os.Stat("/var/run/reboot-required")
-	si.RebootRequired = err == nil
+	si.RebootRequired = err == nil && !onlyUnusedKernels("/etc/kernel/proxmox-boot-pin", "/proc/sys/kernel/osrelease", "/var/run/reboot-required.pkgs")
 	if b, err := os.ReadFile("/var/lib/update-notifier/updates-available"); err == nil {
 		si.Updates = strings.Join(strings.Fields(strings.ReplaceAll(string(b), "\n", " ; ")), " ")
 	}
@@ -146,4 +146,32 @@ func disks() []DiskInfo {
 		out = append(out, DiskInfo{Mount: p[1], FS: p[2], SizeGB: gb(size), UsedGB: gb(used), UsedPct: float64(int(used/(used+free)*1000)) / 10})
 	}
 	return out
+}
+
+// onlyUnusedKernels reports whether a pending reboot is only about kernels the
+// host will not boot: a Proxmox host pinned (proxmox-boot-tool kernel pin) to
+// the kernel it is running, where the reboot-required list names nothing but
+// newer kernel packages. Rebooting would come back on the same pinned kernel,
+// so it is not a real "needs a reboot".
+func onlyUnusedKernels(pinFile, osrelease, pkgsFile string) bool {
+	pin, err := os.ReadFile(pinFile)
+	if err != nil {
+		return false
+	}
+	running, err := os.ReadFile(osrelease)
+	if err != nil || strings.TrimSpace(string(pin)) == "" || strings.TrimSpace(string(pin)) != strings.TrimSpace(string(running)) {
+		return false
+	}
+	pkgs, err := os.ReadFile(pkgsFile)
+	if err != nil {
+		return false
+	}
+	n := 0
+	for _, p := range strings.Fields(string(pkgs)) {
+		if !strings.HasPrefix(p, "proxmox-kernel-") && !strings.HasPrefix(p, "pve-kernel-") {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
