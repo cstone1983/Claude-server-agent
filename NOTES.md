@@ -765,6 +765,39 @@ Telegram on PASS (short) and on any problem; 07:30 check alerts if no OK in 37 d
   logged only; it fails (alert) after 10 min of misses in a row. Cause of the alert spam: UDM rebooted
   2026-11-28 07:08 (likely auto-update) and its Network app/CPU (~50%, load 2.7) errs now and then.
 
+## Full update check (how to do it; last run 2026-12-06)
+"Check for updates across everything" means ALL of the sources below, read-only first. Report one
+table, then a suggested order; install nothing until the user picks.
+1. **Linux servers (hub agents):** `list_servers` (per-server update counts, REBOOT PENDING, agent
+   version / UPDATE AVAILABLE for the agent itself). It counts Ubuntu Pro ESM offers as security.
+   Proxmox: `inspect` -> `apt list --upgradable`, `uname -r` vs `ls /boot/vmlinuz-*`
+   (kernel is pinned to 6.8.12-43 on purpose; a newer one installed does not mean it boots it).
+2. **Home Assistant:** `ha_manage_updates action=list` -> Core / OS / Supervisor / add-ons /
+   HACS / device firmware. Before Core: `action=get include_release_notes=True` (breaking changes).
+   HACS updates of Fujitsu Airstage: check the heat pumps after (never kick the adapters).
+3. **UniFi (on n8n, `unifi` helper):**
+   - devices: `unifi GET net:stat/device` -> name, model, version, upgrade_to_firmware, upgradable, state
+   - UDM UniFi OS: `unifi GET /api/firmware/update` (newest release; compare with device version)
+   - UDM apps: `unifi GET /api/apps` -> version / updateAvailable (Network, Protect, Access, Talk, InnerSpace...)
+   - UDM disk: `unifi GET /api/system` -> `.ustorage.disks[]` healthy / bad_sector, `.ustorage.space[]` health
+4. **Proxmox host hardware (Dell R630):** `dmidecode -s bios-version`, `ipmitool mc info` (iDRAC
+   firmware). No fwupd. Compare with Dell's last release for the R630 by hand.
+Suggested install order: VM packages (security first) -> HA add-ons + HACS (backup first) -> HA Core
+(after breaking changes) -> small UniFi apps -> UniFi Network (internet blips) -> Proxmox packages +
+reboot only with the user's separate OK (pve-safe-reboot, dry-run first).
+
+Result 2026-12-06 (nothing installed):
+- Servers: Proxmox 20 (PBS, pve-cluster, openssl, kernel 7.0), cpu-share 50, n8n/solar/voice 16,
+  AI-recipes 13, Fileshare 13 (6 sec), desktops 6 + ~16 sec each, Vm-finance 5; adguard, app-store,
+  auth, blog, thermostat-pi up to date. Agents all v0.1.31.
+- HA: Core 2026.11.2 -> 2026.12.0; add-ons Cloudflared, OpenCode, Homeway, Claude Terminal Pro;
+  11 HACS (Solcast, Powercalc, Wyze, ha-mcp 9.4.0, Fujitsu Airstage 1.10.1, Mushroom, Eight Sleep,
+  Solis Modbus, Button Card, Solis Cloud Control, Alarmo). No device firmware.
+- UniFi: UniFi OS 6.0.19 current; all devices current. Apps: Network 11.0.104 -> 11.1.61,
+  Access -> 4.3.26, Talk -> 5.4.11, InnerSpace -> 1.4.3; Protect 7.3.74 current.
+  **UDM disk (8 TB, slot 1, single disk) "at risk": 113 bad sectors, 94% full - replace / add a 2nd.**
+- Dell R630: BIOS 2.19.0 (2023-12), iDRAC 2.86 (believed to be the final releases).
+
 ## Update round 2026-11-26 (all servers)
 - Packages on all Linux servers except HA (updates itself). Proxmox: 67 + 6 new, pve-manager
   9.3.1, qemu 11.1.3-4; still running kernel 6.8.12-43 (7.0.14-30 installed) - not rebooted.
