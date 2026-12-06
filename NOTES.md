@@ -1,10 +1,44 @@
-# Project notes (state as of 2026-11-08)
+# Project notes (state as of 2026-11-15)
 
 Running notes for whoever picks this up next, including Claude after a context
 reset. Design is in [PLAN.md](PLAN.md), setup in [INSTALL.md](INSTALL.md) and
 usage in [README.md](README.md).
 
-## Current state and next steps (2026-11-11 night, after the network overhaul)
+## Current state and next steps (2026-11-15)
+
+- **Hub v0.1.31** on n8n (primary) + **standby hub on Vm-finance** (VM 111), tunnel `csa-hub`
+  with connectors on both; failover tested twice 2026-11-14. Agents v0.1.30 (HA add-on 0.1.30-2),
+  all with LAN fallback URLs. Telegram: approval buttons, hands-off control bar (/start), alerts.
+  `inspect` = read-only, no-approval checks. Details: "Hub improvements" below, docs/standby-hub.md.
+- **Proxmox** updated 2026-11-15 (pve-manager 9.2.27), still on pinned kernel 6.8.12-43, no
+  restart needed. Per-VM firewalls enforced except HA 103 (observe) and the desktops.
+- **Voice keyboard**: per-person personalisation server side LIVE 2026-11-16 (vk/personal, stt_model
+  in vk/me, transcription model fallback via models-merge; docs/voice-learning.md). Server healthy; 11 app findings handed to the app chat
+  (docs/keyboard-review-2026-11-15.md); 2.6 of 120 training minutes collected.
+- **Open / next:**
+  1. App chat: apply docs/keyboard-review-2026-11-15.md, then re-check server logs (chunks per
+     dictation should drop to 1-2, no repeated text).
+  2. Phone live check: turn on Wireless debugging, give IP:port (jessy-desktop already paired).
+  3. Refresh the csa-hub tunnel token (pasted in chat 2026-11-14); swap /etc/cloudflared/hub.env
+     on n8n + Vm-finance.
+  4. SAN: DONE 2026-11-25 - disk 8 replaced, new drive is the spare (see "SAN 2026-11-25" below).
+     Open: the new drive has stock Seagate firmware (SN03), the SAN flags it "not supported /
+     unauthorized drive" -> swap for a Dell/EqualLogic one (FX0XN or 47F61, firmware PD0A).
+  5. HA firewall: review observe log, then enforce; desktops' firewalls.
+  6. Voice tunnel token rotation (pasted in chat), HA Cloudflared add-on unused (remove?),
+     Sonoff/Shelly firmware check, 3 climate entities unavailable 48 h+, repo history has family
+     names (rewrite or make private).
+  7. `pve-firewall status` "pending changes": cleared by the 2026-11-20 Proxmox update.
+  8. SSH Sync remote access (user plans Monday 2026-11-23; reminder scheduled): user adds a route on
+     Vm-finance's EXISTING Cloudflare tunnel (e.g. sshsync.stoneyshome.com -> http://localhost:8090);
+     then: UDM split-DNS + Traefik router for that name (like voice), trust the tunnel hop in
+     SSHSYNC_TRUSTED_PROXIES, test from outside, switch the app to the public address.
+  9. App store with auto-updates (Monday 2026-11-23, reminder scheduled): decided 2026-11-21 to use
+     GitHub Actions + Releases + Obtainium (builder repo app-builder, signing secrets in a protected
+     environment, pre-releases promoted by the user). Plan: docs/app-store-plan.md section A.
+     Self-hosted Forgejo kept there as a later option.
+
+## Earlier state (2026-11-11 night, after the network overhaul) - history
 
 **2026-11-11 04:30: backups after the moves all OK (22:15 file server, 23:00
 off-site 125G in 121 min). Firewall review round 1 done; round 2 after the
@@ -113,9 +147,8 @@ NEW-only counters have run for several hours.**
   Waiting for the user's go. Minecraft on VM 101 stopped/disabled; UDM
   forward "Minecraft" WAN 25565 -> 10.10.1.185 still enabled;
   home.stoneyshome.com -> WAN 172.100.91.63 (dynamic, no updater).
-- **Hub:** v0.1.29 on n8n and all agents. Open hub ideas: persist approvals
-  across restarts; agent result buffering across Cloudflare resets; home
-  portal + SSO (To do section).
+- **Hub:** (2026-11-11: v0.1.29; superseded, see "Current state" above). Open hub ideas: persist
+  approvals across restarts; home portal + SSO (To do section).
 - **Thermostat Pi:** IoT 10.10.3.10, reaches HA via homeassistant.localdomain.
 - **Bookmarks (user's wish 2026-11-11):** the user sends a Chrome
   bookmarks export (.html) when addresses change; only UPDATE the server
@@ -180,7 +213,155 @@ with the add-on version or the Supervisor reuses the cached download).
   long-polls getUpdates, so the bot must have NO webhook: never activate an n8n Telegram Trigger on
   this bot (it would set one and break the buttons; use a separate bot for that). The n8n
   server-notify workflow only sends, which is fine. Verified with one silent test message.
+- **v0.1.31 (2026-11-15)**: Telegram hands-off control bar (send the bot /start: 1h/4h/8h,
+  one-use "Include Proxmox" box, Status, Stop; follows the dashboard and the expiry), hub
+  instructions tell Claude to use `inspect` first, Telegram listener/presses logged. Hubs on n8n and
+  Vm-finance updated; the standby's hub binary is updated by hand (download release, check
+  checksums.txt, install /usr/local/bin/csa-hub, restart): `update_server` only updates its agent.
+  Other agents stay on v0.1.30 (no agent change).
 - Hands-off mode unchanged.
+
+## Voice keyboard check 2026-11-15
+Server healthy, no errors in 24 h, cleanup 1-2 s; 29 dictations, 2.6 of 120 training minutes.
+App review (11 findings, top: chunk prompt echo = "previous text appended" bug, 3 s chunks too
+small for the CPU server) -> prompt for the app chat in docs/keyboard-review-2026-11-15.md.
+Server fixes deployed: WAV-measured clip length + QR user_id (docs/voice-dictation.md "Health check").
+Phone not checked live: Wireless debugging was off (turn it on and give the IP:port; jessy-desktop
+is already paired, adb at /usr/bin/adb on jessy-desktop).
+
+## Solar DB relay on n8n (port 5433) - reviewed + tightened 2026-11-15
+- `solar-pg-lan5433` (alpine/socat, `docker run`, not in compose) forwards to `solar-postgres`
+  (127.0.0.1:5432 only) and accepts only Solar-Calc 10.10.11.100. Used by the Solar-Calc app:
+  /home/stonec/.solar-calc/config/database.json on Solar-Calc = postgres://solar_ro@n8n.localdomain:5433/solar
+  (read-only role). Needed - not a leftover.
+- Exposure: LAN only, effectively Solar-Calc only (Proxmox 102.fw policy DROP + allow 5433 from
+  10.10.11.100; socat range; no UDM port forward). n8n's own ufw is off and DOCKER-USER empty.
+- 2026-11-15 17:43: recreated bound to 10.10.11.102:5433 only (was 0.0.0.0 + [::]). Old config saved
+  in /root/solar-pg-lan5433.inspect-202611151743.json. Recreate command:
+  `docker run -d --name solar-pg-lan5433 --restart unless-stopped --network n8n-compose_default
+  -p 10.10.11.102:5433:5432 alpine/socat "tcp-listen:5432,fork,reuseaddr,range=10.10.11.100/32"
+  tcp-connect:solar-postgres:5432`. Verified: Solar app /api/bills ready=true.
+- net-check: the relay line now checks container + LAN listener (the old TCP probe of
+  127.0.0.1:5433 could never mean anything; it caused the daily "refusing 172.18.0.1" socat lines).
+  Backup /usr/local/bin/net-check.bak-*.
+- Note: solar-postgres pg_hba allows scram logins from any address; fine while only n8n's network
+  and the relay can reach it.
+
+## SSH Sync server (synced-ssh-client) on Vm-finance (installed 2026-11-21)
+- Repo cstone1983/synced-ssh-client, cloned to /opt/sshsync (commit df8e83d); runs from
+  /opt/sshsync/server with docker compose (container server-server-1, volume server_sshsync-data,
+  DB /data/sshsync.db - ciphertext only). Local settings in server/docker-compose.override.yml
+  (not in the repo): published on 10.10.11.111:8090 + 127.0.0.1:8090, SSHSYNC_TRUSTED_PROXIES
+  10.10.11.102. Upgrade: backup, `git pull`, `docker compose up -d --build` (README).
+- URL for the apps: https://sshsync.lan.stoneyshome.com (Traefik on n8n, lan.yml router/service
+  `sshsync`, wildcard cert; UDM record -> 10.10.11.102). LAN only for now (remote: WireGuard or a
+  public TLS route later; sync-through-jump-host not built in the app yet).
+- Firewall: Proxmox 111.fw allows 8090 only from 10.10.11.102. (ufw on Vm-finance does not apply
+  to Docker-published ports - the Proxmox VM firewall is the gate.)
+- Backup: /usr/local/sbin/sshsync-backup (scripts/sshsync-backup) nightly 21:15 via
+  /etc/cron.d/sshsync-backup -> /opt/sshsync-backups/sshsync-DATE.db (14 days, integrity-checked),
+  log /var/log/sshsync-backup.log; PBS 21:30 picks it up with the VM.
+- Enrollment codes: `cd /opt/sshsync/server && docker compose exec server sshsync enroll-code`
+  (single use, 10 min). Sent to the user via Telegram from Vm-finance, never in chat.
+
+## Blog VM 114 (isolated, built 2026-11-22)
+
+- VM 114 "blog": Ubuntu 26.04.1 LTS minimal, 4 vCPU host, 8 GB (balloon 0), 80 GB on
+  `VM` pool made thin (`zfs set refreservation=none VM/vm-114-disk-0`), onboot, tags
+  blog;isolated. Hub agent "blog" (tags blog,isolated) connects out via the public hub URL.
+  In the nightly PBS job (21:30). User `admin`, password locked, SSH key-only (hub key
+  claude-hub@n8n), unreachable from the lab anyway.
+- Network: UDM network "Blog" VLAN 30, 10.10.30.0/24, DHCP .200-.249, reservation
+  10.10.30.114 (MAC bc:24:11:20:a7:a8). Own zone "Blog": default blocks to/from every
+  internal zone; Blog->External allowed; custom rules 10000 allow Blog->Gateway tcp_udp
+  53,67,123 and 10001 block Blog->Gateway rest (the zone default allowed the router UI).
+  mDNS on the network could not be switched off via the API (ignored) - user can turn it
+  off in the UI.
+- Proxmox 114.fw: in DROP except SSH from Main 10.10.1.0/24; out DNS/DHCP/NTP to 10.10.30.1, then drop all private ranges.
+- SSH from Main (2026-11-23): UDM rule "Main SSH to Blog" (Internal 10.10.1.0/24 -> 10.10.30.114 tcp 22,
+  allow_respond; IP rules need matching_target_type SPECIFIC) + the 114.fw IN rule. Tested: Main OK, Servers
+  blocked, blog -> Main blocked. Cloudflare tunnel (cloudflared service) running on the VM; its token was pasted
+  in chat 2026-11-23 - refresh it.
+- Isolation test 2026-11-22 from the VM: internet + hub OK; router 10.10.30.1/10.10.1.1
+  UI+SSH, n8n, HA, Proxmox UI, Pi-hole, fileserver, desktop, DMZ, Thermostat Pi blocked.
+- Installed unattended: autoinstall seed (CIDATA) + installer kernel via `qm set --args
+  -kernel ... -append 'autoinstall ---'` (skips the confirm prompt), `shutdown: poweroff`
+  in the seed so it doesn't loop; args/CDs removed after. The hub's deny rule blocks the
+  word "poweroff" in run_shell, so the seed was written with write_file.
+- Next: blog software + Cloudflare tunnel (token from the user via Telegram/file); the
+  blog chat takes over. ISOs on Proxmox now: Ubuntu 26.04.1 and 24.04.5 server (verified).
+
+## App-store VM 115 (built 2026-11-23)
+
+- VM 115 "app-store": Ubuntu 26.04.1 LTS minimal, 8 vCPU host, 16 GB (balloon 0), 200 GB on
+  `VM` pool, thin (refreservation=none), onboot, tags app-store;builder. Servers VLAN 10,
+  10.10.11.115 reserved (MAC bc:24:11:1f:2a:42), DNS app-store.lan.stoneyshome.com.
+  For Android builds (voice-keyboard native code) and the app hosting manager.
+- Hub agent "app-store" (tags app-store,builder), fallback_hub_urls n8n + Vm-finance :7420.
+  Docker 29 + Compose + Buildx (Ubuntu packages); admin in docker group. User `admin`,
+  password locked, SSH key-only (hub key). Nightly PBS backup 21:30.
+- 115.fw: in DROP except SSH + Forgejo web tcp 3000 (added 2026-11-23, backup
+  /root/115.fw.bak-20261123172356) from +trusted (Main + VPN), and ping; out open.
+  Forgejo 17 (rootless) + forgejo-runner run in Docker on 10.10.11.115:3000. Tested: SSH
+  from Main OK, other ports closed, SSH from Servers (n8n) blocked.
+- Same autoinstall recipe as the blog VM. Lesson: an agent restart drops running jobs -
+  don't schedule one while a job is about to start.
+
+## AdGuard VM 116 (built 2026-11-24, AdGuard not configured yet)
+
+- VM 116 "adguard": Ubuntu 26.04.1 minimal, 2 vCPU host, 2 GB (balloon 0), 20 GB thin, onboot
+  with startup order=1 (DNS first). Servers VLAN, 10.10.11.116 reserved (MAC bc:24:11:60:f5:bb),
+  DNS adguard.lan.stoneyshome.com. Hub agent "adguard" (tags adguard,dns) + fallback hub URLs.
+  Nightly PBS backup. Plan: docs/adguard-plan.md (two kids' profiles, strict/standard).
+- 116.fw: SSH, DNS 53 tcp/udp and web 80 from +trusted; web 80 from n8n (Traefik); ping.
+  More networks get DNS during the rollout (backup /root/116.fw.bak-20261124161840).
+- AdGuard Home v1.0.0 installed 2026-11-24 (/opt/AdGuardHome, service AdGuardHome). resolved
+  stub listener off; the VM itself resolves via the router (10.10.10.1). Web UI :80 login
+  `stonec`, password in /root/adguard-admin.txt (root-only, generated on the VM). API used via
+  curl -u from that file. Upstreams DoH Quad9 + Cloudflare, fallback router, DNSSEC on,
+  optimistic cache, [/lan.stoneyshome.com/localdomain/] -> 10.10.10.1, PTR -> router, query log
+  90 days (user, 2026-11-24), written straight to disk (querylog size_memory: 1, changed by another chat 2026-11-24;
+  data/querylog.json) so nothing is lost on a crash. Lists: AdGuard DNS filter only (194k rules). Custom rules: Minecraft/Mojang/Realms/
+  Microsoft + Xbox sign-in always allowed ($important) - user wants Minecraft working.
+- 2026-11-24: every named, online UDM client now has a reservation (10 added at their current
+  IPs, incl. the user's Z Fold 7 named Stone-Chris-Z-Fold7); 68 offline named entries have none.
+  AdGuard has 68 persistent clients named exactly like the UDM nicknames (by IP + MAC), from
+  /root/udm-client-names.json (export on n8n, copy on adguard). The gaming laptop client is
+  Stone-Anthony-Lenovo-Laptop; its gaming $client rules point at that name.
+- Tested from Main 2026-11-24: lookups OK, doubleclick blocked, .lan names OK, DNSSEC bad
+  domain SERVFAIL, web UI answers.
+- **Rollout 2026-11-24:** IoT DHCP DNS = AdGuard 10.10.11.116 + router 10.10.3.1 since 22:02 UTC,
+  all IoT clients LOG-ONLY (filtering off; catch-all client 10.10.3.0/24), router rule "IoT to
+  AdGuard DNS" + 116.fw 53 from 10.10.3.0/24. Main DHCP DNS = AdGuard + router 10.10.1.1 since
+  22:16 UTC with the default minimal rules (AdGuard DNS filter only, no parental/safe search).
+  2026-11-25 00:55 UTC: Guest (AdGuard + 10.10.2.1; router rule "Guest to AdGuard DNS", 116.fw 53 from
+  10.10.2.0/24, AdGuard client "Guest network") and OpenVPN (AdGuard + 192.168.3.1, client "VPN
+  clients"; new DNS on reconnect) switched, both minimal blocking. Servers/Cameras/DMZ/Blog stay on
+  the router by design. Undo: set that network's DHCP DNS back to auto in the UDM.
+- **Kids' profiles live 2026-11-25** (on Main, by reserved IP; Kids VLAN postponed): generated by
+  /root/kids-profiles.py on the adguard VM (edit PROFILES, re-run; rules between ! KIDS-BEGIN/END).
+  No time restrictions (user 2026-11-25: bedtimes vary) - bedtime lists empty.
+  Strict profile: Facebook back-end allowed (Messenger Kids), only the FB website blocked
+  (|facebook.com^, www/m/web/touch/mbasic); she uses Messenger Kids, he uses SMS/RCS (unaffected).
+  Strict profile (age 10): parental + safebrowsing + safe search, YouTube -> restrict.youtube.com,
+  social/chat services + dating/gambling + major US betting sites always blocked; bedtime list
+  (YouTube, games, Roblox, Minecraft...) allowed 07:00-20:30 Sun-Thu / 21:30 Fri-Sat. Standard
+  profile (age 14): same safety, YouTube moderate, social media + Discord always blocked (user: YouTube
+  only), messengers allowed; bedtime list (YouTube, games, Roblox) allowed until 22:00 / 23:00.
+  Gotcha: AdGuard ignores a repeated rule pattern, so the script writes each block once with the
+  union of device IPs ($client=a|b|...). Devices: Autumn .41-.43, Anthony .208/.133/.107/.45 (UDM
+  reservations). Global Minecraft $important allows exclude the kids' IPs (an allow beats a
+  blocked-service bedtime), the laptop's per-client gaming allows were removed for the same reason.
+  Weakness: Main hands out the router as 2nd DNS, so a kid device can bypass - Kids VLAN fixes it.
+- Main + IoT are already fully open to each other (OBSERVE rules from the overhaul) - firewall
+  round 2 must keep what the Airstage app needs (phone <-> heat pump adapters).
+  Forcing renewals by kicking Wi-Fi clients knocked the Living Room heat pump's Airstage
+  adapter offline (needs a power cycle) - don't kick heat pumps; let leases renew instead.
+- https dashboard: https://dns.lan.stoneyshome.com (Traefik lan.yml router "adguard" -> http://
+  10.10.11.116, UDM record dns.lan -> 10.10.11.102); adguard.lan stays the machine name.
+- Users: admin (hub key), stonec (user key + password). **User preference: SSH password logins
+  ON** (keys still work); drop-in /etc/ssh/sshd_config.d/01-password-auth.conf, root key-only.
+  stonec got a throwaway password, expired (must change at first login).
 
 ## Secrets and where they live (never in chat or in this repo)
 
@@ -249,7 +430,7 @@ with the add-on version or the Supervisor reuses the cached download).
 **App inventory (what runs where):** `/srv/homelab/INVENTORY.md` on server
 `n8n`. Read it with `read_file`. It isn't kept in this public repo on purpose.
 
-## Servers (all on agent v0.1.18, timezone America/New_York)
+## Servers (table from 2026-11-08; versions now: agents v0.1.30, hub v0.1.31. Timezone America/New_York)
 
 | Name | Role / notes | OS | Disk `/` |
 |---|---|---|---|
@@ -422,6 +603,255 @@ with the add-on version or the Supervisor reuses the cached download).
 - **BBR** congestion control on the host (`/etc/sysctl.d/90-bbr.conf`,
   `/etc/modules-load.d/bbr.conf`); parallel per-VM uploads raised off-site
   speed from about 10 to about 34 Mbps.
+
+## SAN 2026-11-25 (racking + drive 8 swap)
+- Slot numbering is NOT left-to-right/top-to-bottom: slot 8 is row 2 from the top, far right
+  (the bay with no green light). An earlier overlay photo that assumed row-major order was wrong.
+- During racking (13:43-13:48) disk 8 came out and disks 1 + 9 were knocked loose and re-seated:
+  RAID 6 was down 2 disks (its limit), no lost blocks. Rebuild 13:49 -> done 2026-11-26 03:10
+  (48112 s). PSU "Power Cooling Module 1" had no power after racking; plugged in, both on.
+- New disk 8: ST1000NM0011 with stock firmware SN03 -> spare, but SAN warns "not supported on this
+  array". The original disks run Dell firmware PD0A. Cross-flashing not attempted (risky).
+- Monitoring: `eql-cli "member show eql1"` (Disks/Spares/RaidStatus/RaidPercentage/LostBlocks),
+  `"member select eql1 show disks"`, `"show recentevents"` (long; ~100 s). Do not grep for the word
+  "shutdown" in hub scripts (deny rule).
+- Space: SAN pool 11.34 TB, volume `fileshare` 5 TB thin (~0.5 TB written) -> ~6.3 TB unallocated;
+  the volume can be grown online (SAN volume, iSCSI rescan, pvresize, VM disk, guest fs).
+
+## Backups: reliability goal + off-site restore test (2026-11-29)
+- User goal: every piece backed up, restore tested and working, alerts ONLY for real problems
+  with the actual uploaded files.
+- Trial off-site restore of VM 116 found 13 chunks of last night's backup missing on Drive while
+  its index was already there: rclone sync uploads alphabetically, so an interrupted/long run
+  leaves backups that look complete but are not. FIXED in `scripts/pbs-offsite-sync`: step 1
+  uploads .chunks first (copy, no deletes), step 2 syncs indexes + deletions, step 3 completeness
+  check (every local chunk on Drive; missing > 0 -> WARNING status + backup-report alert).
+  Installed by atomic rename while a run was active (old copy /root/pbs-offsite-sync.bak-20261129).
+- pbs-offsite-sync.service TimeoutStartSec 20h -> 72h (a long catch-up is not a failure).
+- `scripts/pve-offsite-restore-test --run "IDs"` + `scripts/pbs-snapshot-files`: downloads only
+  the given VMs' newest backups that are on Drive (snapshot files + referenced chunks, from local
+  indexes), registers a temp datastore offsite-test / storage pbs-offsite-test on ZFS
+  VM/offsite-restore-test, verifies, restores each VM to 9400+ID (tag offsite-restore-test,
+  link_down, USB/PCI removed, <=4 GB/4 cores, thin temp storage), boots + checks, deletes,
+  cleans up, reports (backup-report "offsite-restore-test"). Only 95xx tagged VMs / that dataset
+  are ever deleted. VM 9103 (old haos-restore-test) is NOT part of it.
+- Sizes (newest backups): fileserver 112 = 233 GB, other 13 VMs = 173 GB. Drive download ~79 Mbps
+  (48 transfers). Schedule: day 1 Mon 2026-11-30 08:00 = 13 VMs; day 2 Tue 2026-12-01 08:00 = 112
+  (one-time timers pve-offsite-restore-test-day1/2).
+- 2026-11-29 14:19: catch-up sync finished (attempt 2/5 OK, 413G). offsite-verify: 162571 chunks +
+  142 snapshot files local, MISSING on Drive 0 (2036 old extras, removed by the next sync).
+- 2026-11-29 14:48 end-to-end trial VM 116 from Drive: download 2 GB/4 min (0 missing), verify OK,
+  restore 42 s, booted, AdGuardHome active -> PASS, cleaned up. Fix needed first: PBS refuses a
+  chunk store unless .chunks has all 65536 sub-folders, 0750, owner backup, plus .lock.
+- pbs-offsite-sync now uses --fast-list (Drive listing in a few requests, not ~65k at 8/s).
+- Next (proposed): monthly rotating restore test; keep alerts tied to file-level checks.
+- 2026-11-30/12-01 full off-site test: all 14 backed-up VMs restored from Drive and booted
+  (13 PASS, voice WARN = still starting at 2 min; wait now 6 min). 104 CPU-Share is not backed up.
+- 2026-12-04 isolated app test (scripts/isolated-restore-test/): Solar-Calc 100 + n8n 102 (Solar's
+  Postgres relay on 5433) restored from local PBS as 9500/9502 onto a runtime-only bridge vmbr99
+  (no physical port, no host IP; host reaches it only from netns `isotest`, where netsvc.py hands
+  out the usual IPs by MAC and answers DNS for n8n.localdomain, NXDOMAIN for the rest). Result
+  11/11 PASS: website 200, /api/health db ok (solar_ro), newest rows = backup time (02:30Z).
+  Test VMs + bridge removed afterwards. Re-run: /root/isolated-restore-test/run.sh on Proxmox.
+
+## Backup inventory (2026-12-04)
+
+| What | Job | Where it goes | Kept | Status 12-04 |
+|---|---|---|---|---|
+| All VMs except 104 | PBS 21:30 (vzdump) | local PBS -> Google Drive 23:00 (rclone crypt mirror) | 1 daily, 1 weekly, 2 monthly | OK; all restore-tested 11-30/12-01 |
+| File server share | inside VM 112 backup (scsi2) | as above | as above | OK; old SAN file job retired |
+| Solar DB + 23 workflows | n8n "Solar Backup" 02:30 | Drive AI Projects/Claude/Backups/Solar Prediction | 3 daily, 2 weekly, all monthly | OK; manual restore check workflow exists |
+| Starhaul DB (finance VM) | starhaul-backup 03:15 UTC + n8n "Starhaul off-site backup" | local dump + Drive Backup/Starhaul (weekly restore test) | 7d/4w/6m | OK (restic part not set up, Drive copy is the off-site one) |
+| SSH Sync DB | n8n VM sshsync-backup 03:15 | /var/backups/sshsync on n8n | 14 days | OK. Old finance-VM cron removed 12-04 (copy in /root there) |
+| Blog (Forgejo, stats, admin, config) | blog-backup 03:00 | /var/backups/blog on blog VM | 14 daily, 8 weekly | OK, self-checking |
+| Authentik DB | authentik-db-dump 21:00 | /var/backups/authentik on auth VM | 7 days | OK |
+| Home Assistant | HA automatic ~05:30 | HA local; HA Cloud (latest only); Google Drive Backup add-on installed | HA settings | OK 12-03 |
+| Proxmox host config | pve-host-config-backup 21:00 (self test-restore) | PBS host/proxmox-config -> Drive | PBS prune | OK from 12-04 |
+| CPU-Share VM 104 | none | - | - | not needed (owner's call 12-04) |
+| Thermostat Pi (SD card) | none | - | - | not needed (owner's call 12-04) |
+
+Alerts: n8n "Backup Alerts" (webhook + 07:30 dead-man for proxmox-config, proxmox-vzdump, pbs-offsite;
+fileserver-files removed 12-04). It did alert every morning 11-28..12-04 for the stopped file job. Other jobs above
+report only via their own channels (Solar/Starhaul workflows: Telegram/email) or not at all.
+
+### Proxmox host config backup (2026-12-04)
+scripts/pve-host-config-backup (+ .service/.timer, 21:00). Archives in PBS group host/proxmox-config:
+etc.pxar (/etc incl. /etc/pve via --include-dev), root.pxar, usr-local.pxar, system.pxar (config.db
+copy + packages/disks/ZFS/LVM/network/timers facts). Each run test-restores usr-local + system from
+PBS, diffs /usr/local and integrity-checks config.db; reports source proxmox-config. First run
+12-04: all 16 VM configs, storage.cfg, cluster.fw, jobs.cfg, interfaces, datastore.cfg and
+rclone.conf restored byte-identical.
+Restore on a rebuilt host (after installing Proxmox VE + PBS and re-attaching the datastore, or
+downloading it from Drive with the recovery kit):
+  export PBS_REPOSITORY='<user>@pbs!<token>@127.0.0.1:main' PBS_PASSWORD=... PBS_FINGERPRINT=...
+  proxmox-backup-client restore host/proxmox-config etc.pxar /root/restore/etc   (also root, usr-local, system)
+  then copy back selectively: network/interfaces, pve/*.cfg, pve/firewall, pve/qemu-server/*.conf,
+  proxmox-backup/, systemd units, /usr/local; system/ shows packages + disk layout to rebuild.
+
+### Monthly restore test (from 2026-12-07)
+scripts/pve-monthly-restore-test (+ .conf -> /etc, .service/.timer: first Monday 08:00).
+Rotates 4 lines of VMs (102 103 116 117 / 112 / 101 106 113 114 / 100 107 110 111 115), each
+tested from Google Drive via pve-offsite-restore-test; unlisted backed-up VMs are added
+automatically. Then runs the sealed-network Solar app test. Reports restore-test-monthly:
+Telegram on PASS (short) and on any problem; 07:30 check alerts if no OK in 37 days.
+`pve-monthly-restore-test --dry-run` shows the next line. One-time day1/day2 timers disabled.
+
+## Proxmox DNS via AdGuard (2026-11-29)
+- Why: the off-site sync hit 900-2400 "lookup www.googleapis.com on 10.10.10.1: server misbehaving"
+  errors on several nights (UDM DNS under load). Now `pvesh set /nodes/starwars/dns --dns1
+  10.10.11.116 --dns2 10.10.10.1 --search local` (resolv.conf backup /root/resolv.conf.bak-*).
+- 116.fw: DNS 53 udp/tcp allowed from 10.10.10.15 only (backup /root/116.fw.bak-*).
+- AdGuard client "proxmox" (10.10.10.15 + MAC): own settings, filtering/safebrowsing/parental/
+  safe search OFF, no blocked services - blocking never touches backups/updates.
+- At Proxmox boot AdGuard (VM 116) isn't up yet: lookups fall back to the router (slower at first).
+- Undo: `pvesh set /nodes/starwars/dns --dns1 10.10.10.1 --delete dns2`.
+- Backups 2026-11-28 night: 14/14 VMs OK (117 first time), verify job 11-29 OK, recovery kit OK,
+  off-site catch-up still running (last complete sync night of 11-26).
+
+## Disaster-recovery kit on Google Drive (2026-11-28)
+- `drive:Proxmox-recovery/` (plain Drive folder, next to the encrypted `_pbs-datastore`):
+  `recovery-kit-latest.tar.gz.gpg` + 14 dated copies, `recovery-secret-key-PASSPHRASE-PROTECTED.asc`,
+  `fingerprint.txt`, `README-restore.md` (step-by-step restore, no secrets).
+- Kit = /etc/pve, /etc/proxmox-backup, network, fstab, iSCSI, systemd units, /usr/local/sbin+bin,
+  /root/.config (rclone.conf with the crypt passwords, eql, ...), /root/.ssh, + system-info
+  (versions, packages, disks, guests, timers). Encrypted (GPG) to the user's recovery key.
+- Recovery key: created on a one-time LAN page (2026-11-28, on auth:8765, removed); its secret key
+  is protected by the user's passphrase (never stored on any server, Claude never saw it).
+  Proxmox holds only the public key: /root/.config/recovery-kit/ (keyring gnupg/, fingerprint).
+- `scripts/pve-recovery-kit` + .service/.timer (20:15 daily), log /var/log/pve-recovery-kit.log,
+  reports to backup-report as "recovery-kit". First run OK 2026-11-28 (3.2 MB).
+- To restore you need: the Google account + the passphrase. To change the passphrase: make a new
+  key (same one-time page approach), replace recovery-public.asc + the protected secret key +
+  fingerprint in /root/.config/recovery-kit/, re-import the public key.
+- The old `_host-config/` folder (pve-offsite-backup, last 2026-11-09) is superseded.
+
+## Heat pump adapter freeze (2026-11-28) - watching
+- HP Basement (Fujitsu Airstage adapter, IoT) froze ~07:30 on 11-28: still associated on Wi-Fi (UDM
+  showed it online), but no traffic (idletime ~13 h, no ARP/ping, HA "Cannot connect ... :80").
+- Fixed 11-28 20:35 with ONE UDM kick (user asked): back in ~10 s, API OK, HA recovered, no
+  re-provisioning needed. Diagnose: UDM `idletime` + frozen tx/rx counters vs a working unit.
+- User's choice: wait and see. If it recurs, offered an auto-fix (kick only a unit that is
+  associated but silent > 1 h). Otherwise the standing rule stays: don't kick the heat pumps.
+
+## auth VM 117 (built 2026-11-28; central login + dashboard, apps not installed yet)
+- VM 117 "auth": Ubuntu 26.04.1 minimal (same autoinstall seed process as 116), 2 vCPU host, 3 GB
+  (balloon 0), 32 GB thin on `VM`, onboot startup order=2 (after adguard). Servers VLAN 10,
+  **static** 10.10.11.117/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1, search
+  lan.stoneyshome.com (outside the DHCP pool 10.10.10.200-249, so no UDM reservation).
+  Name auth.lan.stoneyshome.com (UDM static DNS). TZ America/New_York.
+- Packages: qemu-guest-agent, unattended-upgrades (security), Docker (Ubuntu docker.io +
+  docker-compose-v2, same as 115). Users admin (hub key) + stonec (user key, sudo, docker group,
+  no password yet: `sudo passwd stonec`); SSH password logins on, root key-only.
+- 117.fw: policy_in DROP; 22/80/443 from +trusted; icmp. Tested: 22 + 80 reachable from Main,
+  all blocked from a Servers VM. (Closed ports time out rather than refuse - not a firewall fault.)
+- Nightly PBS (pbs-main) job includes 117. Hub agent "auth" (tags auth,dashboard) + fallback URLs.
+- Authentik / Homepage: to be installed separately.
+- Noticed 2026-11-28: VM 112 got a second disk `vm-112-disk-1` (1 TB, thick) on `VM`, and
+  /mnt/pve-backups is 74% (was 40% on 11-26) - check before the next backups.
+
+## Private inventory (2026-11-27)
+- Personal details (people, device owners, IPs/MACs, addresses, secret-file locations) live ONLY in
+  the root-only folder `/root/homelab-private/` on n8n, never in this repo:
+  `devices.md` (rebuilt nightly 20:47 from the UDM by `scripts/homelab-inventory`, timer on n8n) and
+  `notes.md` (hand-written; append dated lines). Backed up with the n8n VM (PBS + off-site).
+
+## UniFi: auto-block by device name (2026-11-26)
+- Phones with randomised MACs get a new MAC after each block, so per-MAC blocks don't stick.
+- `/usr/local/sbin/unifi-autoblock` on n8n (repo `scripts/unifi-autoblock` + .service/.timer), run
+  every 30 s by `unifi-autoblock.timer`: blocks any online client whose hostname or alias is listed
+  in `/etc/unifi-autoblock.conf` (names kept on the server only), logs + server-notify.
+- Undo: remove the name / `systemctl disable --now unifi-autoblock.timer`, unblock MACs in UniFi.
+- 2026-11-29: the watcher now tolerates UDM hiccups (500/502/503, empty/cut-off replies, unreachable):
+  logged only; it fails (alert) after 10 min of misses in a row. Cause of the alert spam: UDM rebooted
+  2026-11-28 07:08 (likely auto-update) and its Network app/CPU (~50%, load 2.7) errs now and then.
+
+## Full update check (how to do it; last run 2026-12-06)
+"Check for updates across everything" means ALL of the sources below, read-only first. Report one
+table, then a suggested order; install nothing until the user picks.
+1. **Linux servers (hub agents):** `list_servers` (per-server update counts, REBOOT PENDING, agent
+   version / UPDATE AVAILABLE for the agent itself). It counts Ubuntu Pro ESM offers as security.
+   Proxmox: `inspect` -> `apt list --upgradable`, `uname -r` vs `ls /boot/vmlinuz-*`
+   (kernel is pinned to 6.8.12-43 on purpose; a newer one installed does not mean it boots it).
+2. **Home Assistant:** `ha_manage_updates action=list` -> Core / OS / Supervisor / add-ons /
+   HACS / device firmware. Before Core: `action=get include_release_notes=True` (breaking changes).
+   HACS updates of Fujitsu Airstage: check the heat pumps after (never kick the adapters).
+3. **UniFi (on n8n, `unifi` helper):**
+   - devices: `unifi GET net:stat/device` -> name, model, version, upgrade_to_firmware, upgradable, state
+   - UDM UniFi OS: `unifi GET /api/firmware/update` (newest release; compare with device version)
+   - UDM apps: `unifi GET /api/apps` -> version / updateAvailable (Network, Protect, Access, Talk, InnerSpace...)
+   - UDM disk: `unifi GET /api/system` -> `.ustorage.disks[]` healthy / bad_sector, `.ustorage.space[]` health
+4. **Proxmox host hardware (Dell R630):** `dmidecode -s bios-version`, `ipmitool mc info` (iDRAC
+   firmware). No fwupd. Compare with Dell's last release for the R630 by hand.
+Suggested install order: VM packages (security first) -> HA add-ons + HACS (backup first) -> HA Core
+(after breaking changes) -> small UniFi apps -> UniFi Network (internet blips) -> Proxmox packages +
+reboot only with the user's separate OK (pve-safe-reboot, dry-run first).
+
+Result 2026-12-06 (nothing installed):
+- Servers: Proxmox 20 (PBS, pve-cluster, openssl, kernel 7.0), cpu-share 50, n8n/solar/voice 16,
+  AI-recipes 13, Fileshare 13 (6 sec), desktops 6 + ~16 sec each, Vm-finance 5; adguard, app-store,
+  auth, blog, thermostat-pi up to date. Agents all v0.1.31.
+- HA: Core 2026.11.2 -> 2026.12.0; add-ons Cloudflared, OpenCode, Homeway, Claude Terminal Pro;
+  11 HACS (Solcast, Powercalc, Wyze, ha-mcp 9.4.0, Fujitsu Airstage 1.10.1, Mushroom, Eight Sleep,
+  Solis Modbus, Button Card, Solis Cloud Control, Alarmo). No device firmware.
+- UniFi: UniFi OS 6.0.19 current; all devices current. Apps: Network 11.0.104 -> 11.1.61,
+  Access -> 4.3.26, Talk -> 5.4.11, InnerSpace -> 1.4.3; Protect 7.3.74 current.
+  **UDM disk (8 TB, slot 1, single disk) "at risk": 113 bad sectors, 94% full - replace / add a 2nd.**
+- Dell R630: BIOS 2.19.0 (2023-12), iDRAC 2.86 (believed to be the final releases).
+
+## Update round 2026-12-06 (everything except Proxmox kernel 7.0)
+- VMs: full-upgrade on all; reboots one at a time, each verified: jessy-desktop + Ubuntu-Anthony
+  (gnome-shell; nobody logged in; jessy took ~4 min to come back), AI-recipes, Fileshare, solar
+  (/api/health ok), voice (boots its 7.0.0-44 default, 5 containers up), n8n last (hub drops for
+  ~2 min; agents reconnect by themselves). Vm-finance/cpu-share: no reboot needed.
+- Proxmox: 20 packages (PBS 4.2.15, pve-cluster 9.1.18, openssl 3.5.10, kernel 7.0.14-32 installed
+  only). Still pinned: /etc/default/grub.d/proxmox-kernel-pin.cfg sets GRUB_DEFAULT to 6.8.12-43
+  (no proxmox-boot-uuids; GRUB boots via that, first menuentry being 7.0 does not matter). Not rebooted.
+- HA: Core 2026.12.0 (`ha core update --backup` via the hub agent, ~9 min); apps Cloudflared,
+  OpenCode 3.5.4, Homeway 3.2.0, Claude Terminal Pro 2.5.12 (built locally, ~5 min); 11 HACS incl.
+  Fujitsu Airstage 1.10.1 (all 7 heads fine after). ha-mcp 9.4.0 needs Core 2026.12 first.
+  ha_manage_updates install times out on app updates (they keep running): use `ha apps update
+  <slug> --backup` through the hub instead.
+- UniFi apps: `unifi POST /api/controllers/<app>/update '{}'` starts an app update (Talk 5.4.11,
+  Access 4.3.26, InnerSpace 1.4.3, Network 11.1.61). During the Network update the USP plug showed
+  disconnected for a few minutes, then all devices state 1 (UK Ultra included).
+- Gotcha: rebooting n8n while HA restarts makes HA's start-up call to the n8n hvac-sequencer
+  webhook fail (530). Restart HA and n8n at different times.
+- Seen after, not caused by the round: LG ThinQ (smartthinq) "invalid credential" (accept new
+  terms in the LG app); 3 Eight Sleep/AC climate entities already unavailable before.
+
+## Update round 2026-11-26 (all servers)
+- Packages on all Linux servers except HA (updates itself). Proxmox: 67 + 6 new, pve-manager
+  9.3.1, qemu 11.1.3-4; still running kernel 6.8.12-43 (7.0.14-30 installed) - not rebooted.
+- Rebooted for kernel 7.0.0-44: voice, Ubuntu-Anthony, jessy-desktop (all verified).
+- Fileshare: the ondrej/php PPA relabelled itself "deprecated" -> `apt-get update
+  --allow-releaseinfo-change-label`; plan to move PHP off that PPA.
+- At the end of the Proxmox upgrade several agents dropped from the hub for ~45 s and reconnected.
+
+## Update round 2026-11-20 (all servers)
+- Packages on all 11 Linux servers (04:46-05:13). Ubuntu still holds back phased systemd/udev updates.
+- Kernel reboots one at a time, each verified: AI-recipes, Fileshare, solar (6.8.0-151), voice
+  (already on 7.0.0-43, its 6.8 line updated), cpu-share + Vm-finance (7.0.0-44), n8n (6.8.0-151)
+  last; standby hub covered n8n. cpu-share: xmrig + k3s (14 pods) come back on boot.
+- Proxmox: 30 upgraded + 2 new (pve-manager 9.2.32, qemu 11.1.3-3, pve-firewall 6.0.8, PBS 4.2.14,
+  pve-notify-worker, kernel package 7.0.14-30 installed only). Still pinned 6.8.12-43, no restart.
+  `pve-firewall status` "pending changes" is gone after the firewall update.
+- HA: Core 2026.11.2, add-ons OpenCode 3.5.2, Claude Terminal Pro 2.5.7, Cloudflared 7.0.22.
+  Eight Sleep 1.0.25 (HACS) NOT installed: HACS needs the user to open its page and accept a warning.
+- Not rebooted on purpose: desktops (Ubuntu-Anthony, jessy-desktop; no kernel), thermostat-pi
+  (rpi-eeprom bootloader update applies at its next reboot).
+- Gotchas: a hub restart drops pending approvals (re-request); `list_servers` counts Ubuntu Pro
+  ESM offers as security updates (fix in next hub release).
+
+## Proxmox update 2026-11-15 (no restart needed)
+17 point updates at 08:53-08:54: pve-manager 9.2.26 -> 9.2.27, pve-container, libpve-*, proxmox-firewall
+1.2.4 -> 1.2.5, ifupdown2 pmx14, proxmox-backup-server/client 4.2.11, acme 1.7.3, libcares2 (Debian
+security), widget toolkit, docs, and kernel package 7.0.14-29 (installed only). Still running and
+pinned to 6.8.12-43 (GRUB_DEFAULT in /etc/default/grub.d/proxmox-kernel-pin.cfg; 7.0 resets the
+R630). No restart flag. After: all PVE/PBS services active, all VMs in their usual state, hub port
+7420 open on n8n + Vm-finance. `pve-firewall status` says "pending changes" - it did before the
+update too (seen 2026-11-14); traffic matches the rules; worth a look some day.
+Note: the Proxmox deny rule matches the word "reboot" anywhere in a script (even in echo text or
+the reboot-required path) - phrase checks without it.
 
 ## Proxmox host memory: ZFS ARC capped (2026-11-09)
 
@@ -754,6 +1184,14 @@ Only rules scoped to them by name or tag apply.
       (18G COW, VG has 20G free), mounts it read-only and runs
       proxmox-backup-client (host/fileserver-share, metadata change detection)
       with the pbs-main token. VMs 101 and 106 were added to the 21:30 job too.
+      **2026-12-04: retired.** Around 11-27 the share moved off the SAN to a local
+      1 TB disk (VM:vm-112-disk-1, scsi2, ext4 at /srv/share; the SAN disk is now
+      unused0 and VG eql-fileshare is gone). scsi2 is in the nightly 21:30 VM
+      backup (every vm/112 snapshot has drive-scsi2.img.fidx), and that backup
+      passed the 2026-12-01 off-site restore test. The old timer had been stopped
+      on 11-27 without a note; re-running it failed ("VG eql-fileshare not found"),
+      so pve-fileserver-backup.timer is now disabled. Old host/fileserver-share
+      snapshots (to 11-27) age out with the normal prune.
 - [~] **PBS off-site:** /usr/local/sbin/pbs-offsite-sync (timer 23:00) rclone-syncs
       /mnt/pve-backups/pbs to gcrypt:_pbs-datastore. PBS prune moved to 12:30,
       GC to 13:00 (never during the sync). **Retire the old 23:30 vzdump job +

@@ -1,0 +1,9 @@
+[Unit]
+Description=Off-site restore test, day 2
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pve-offsite-restore-test --run "112"
+TimeoutStartSec=13h
+Nice=5

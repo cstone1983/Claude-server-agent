@@ -4,16 +4,22 @@
 # deduplicated backups as the local PBS: every VM with its daily/weekly/
 # monthly versions, plus the file server's files.
 #
-# PBS chunks never change once written, so after the first run each night
-# only uploads the chunks that are new since yesterday. `rclone sync` also
-# removes chunks that PBS garbage collection deleted locally.
+# Order matters (2026-11-29, after a restore test found a backup on Drive whose
+# pieces were not all uploaded yet):
+#   1. upload new chunks (the backup pieces) first, never deleting anything,
+#   2. then sync everything else: snapshot indexes, and delete what PBS pruned /
+#      garbage-collected locally.
+# So an index on Drive always has all its chunks already there, even if a run is
+# interrupted. Then:
+#   3. completeness check: every local chunk must be on Drive (count reported;
+#      any missing -> warning/alert).
 #
-# Restore: rclone copy gcrypt:_pbs-datastore /some/dir, then
-#   proxmox-backup-manager datastore create restored /some/dir
-# and restore from it (needs the rclone crypt passwords from the password manager).
+# Restore: see README-restore.md in Google Drive Proxmox-recovery/ (needs the
+# recovery passphrase), or: rclone copy gcrypt:_pbs-datastore /dir, then
+#   proxmox-backup-manager datastore create restored /dir --reuse-datastore true
 #
-# Runs from pbs-offsite-sync.timer (23:00), after the 21:30 VM backup and the
-# 22:15 file server backup. PBS prune/GC run at midday so they never overlap.
+# Runs from pbs-offsite-sync.timer (23:00), after the 21:30 VM backup. PBS
+# prune/GC run at midday so they never overlap.
 # Log: /var/log/pbs-offsite-sync.log   Status: /var/lib/pbs-offsite-sync.status
 set -u
 export RCLONE_CONFIG=/root/.config/rclone/rclone.conf
@@ -23,6 +29,8 @@ LOG=/var/log/pbs-offsite-sync.log
 STATUS=/var/lib/pbs-offsite-sync.status
 # Full speed at night, 10 Mbps (1220 KiB/s) from 04:30 to 23:00. Override for a manual run, e.g. BWLIMIT=off.
 BWLIMIT="${BWLIMIT:-04:30,1220k 23:00,off}"
+OPTS=(--bwlimit "$BWLIMIT" --transfers 8 --checkers 16 --tpslimit 8 --drive-chunk-size 32M
+      --fast-list --retries 5 --low-level-retries 20 --stats 10m --stats-one-line)
 
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 report() { if [ -x /usr/local/sbin/backup-report ]; then /usr/local/sbin/backup-report pbs-offsite "$1" "$2" || true; fi; }
@@ -39,13 +47,26 @@ for _ in $(seq 180); do busy || break; sleep 60; done
 busy && fail "tonight's backups were still running after 3 hours"
 
 start=$SECONDS
-if ! rclone sync "$SRC" "$DST" --exclude "/.lock" --bwlimit "$BWLIMIT" \
-      --transfers 8 --checkers 16 --tpslimit 8 --drive-chunk-size 32M \
-      --retries 5 --low-level-retries 20 --stats 10m --stats-one-line >> "$LOG" 2>&1; then
-  fail "rclone sync failed (see $LOG)"
-fi
+log "--- step 1: new chunks (backup pieces) first"
+rclone copy "$SRC/.chunks" "$DST/.chunks" "${OPTS[@]}" >> "$LOG" 2>&1 || fail "chunk upload failed (see $LOG)"
+log "--- step 2: indexes + deletions"
+rclone sync "$SRC" "$DST" --exclude "/.lock" "${OPTS[@]}" >> "$LOG" 2>&1 || fail "rclone sync failed (see $LOG)"
+
+log "--- step 3: completeness check (every local chunk on Drive)"
+L=$(mktemp /tmp/offsite-local.XXXX); R=$(mktemp /tmp/offsite-remote.XXXX)
+(cd "$SRC/.chunks" && find . -type f -printf '%P\n') | sort > "$L"
+if rclone lsf -R --files-only --fast-list "$DST/.chunks" > "$R" 2>>"$LOG"; then
+  sort -o "$R" "$R"
+  missing=$(comm -23 "$L" "$R" | wc -l); total=$(wc -l < "$L")
+  [ "$missing" -gt 0 ] && comm -23 "$L" "$R" | head -20 | sed 's/^/  missing on Drive: /' >> "$LOG"
+else missing=unknown; total=$(wc -l < "$L"); fi
+rm -f "$L" "$R"
+
 size=$(du -sh "$SRC" 2>/dev/null | cut -f1)
-msg="PBS datastore ($size) synced to Google Drive in $(( (SECONDS - start) / 60 )) min"
+msg="PBS datastore ($size) synced to Google Drive in $(( (SECONDS - start) / 60 )) min; $total chunks, missing on Drive: $missing"
 log "=== done: $msg"
-echo "OK $(date '+%F %T') $msg" > "$STATUS"
-report ok "$msg"
+if [ "$missing" = 0 ]; then
+  echo "OK $(date '+%F %T') $msg" > "$STATUS"; report ok "$msg"
+else
+  echo "WARNING $(date '+%F %T') $msg" > "$STATUS"; report warning "$msg"
+fi

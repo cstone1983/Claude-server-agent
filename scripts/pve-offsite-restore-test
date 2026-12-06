@@ -1,0 +1,202 @@
+#!/bin/bash
+# pve-offsite-restore-test: prove the OFF-SITE backups (Google Drive) can rebuild VMs.
+#
+#   pve-offsite-restore-test --run "VMID VMID ..."   full test of those VMs (one day's share)
+#   pve-offsite-restore-test --cleanup               remove anything the test created
+#
+# For the given VMs:
+#  1. list exactly the files their NEWEST backups need (snapshot folders + every referenced
+#     chunk, from the local PBS index files: pbs-snapshot-files) and download ONLY those from
+#     the encrypted Drive copy (gcrypt:_pbs-datastore) into a temporary ZFS dataset
+#     VM/offsite-restore-test. A missing file on Drive = a real off-site gap -> test fails.
+#  2. register the download as PBS datastore "offsite-test" + PVE storage "pbs-offsite-test",
+#     verify it (reads and checks every downloaded chunk)
+#  3. per VM: restore to a TEST VM (ID 9400+VMID, tag offsite-restore-test, network unplugged,
+#     USB/PCI passthrough removed, max 4 GB RAM / 4 cores, thin disks on temporary storage),
+#     boot it, check it (guest agent + services, or a clean ACPI power-off for VMs without
+#     an agent), delete it
+#  4. remove the temporary storage, datastore and dataset; report; notify (backup-report)
+#
+# Safety: only VMIDs 9500-9599 tagged offsite-restore-test are ever stopped/deleted; only the
+# dataset VM/offsite-restore-test is ever destroyed. No new restore starts after 20:30 (nightly
+# backups at 21:30). The real local backups (pbs-main) are only read, never changed.
+# Log: /var/log/pve-offsite-restore-test.log  Report: /var/lib/pve-offsite-restore-test.report
+set -uo pipefail
+export RCLONE_CONFIG=/root/.config/rclone/rclone.conf
+SRC=gcrypt:_pbs-datastore
+DS=VM/offsite-restore-test
+MNT=/mnt/offsite-restore-test
+DSDIR=$MNT/datastore
+PBSDS=offsite-test
+STORE=pbs-offsite-test
+VMSTORE=offsite-test-vms
+TAG=offsite-restore-test
+LOG=/var/log/pve-offsite-restore-test.log
+REPORT=/var/lib/pve-offsite-restore-test.report
+STATUS=/var/lib/pve-offsite-restore-test.status
+CUTOFF=2030
+MAXMEM=4096; MAXCORES=4
+MODE=""; VMS=""
+while [ $# -gt 0 ]; do case "$1" in --run) MODE=run; VMS="$2"; shift;; --cleanup) MODE=cleanup;; *) echo "unknown $1"; exit 2;; esac; shift; done
+[ -n "$MODE" ] || { echo "usage: $0 --run \"VMID ...\" | --cleanup"; exit 2; }
+
+log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
+rep() { echo "$*" >> "$REPORT"; log "$*"; }
+notify() { [ -x /usr/local/sbin/backup-report ] && /usr/local/sbin/backup-report offsite-restore-test "$1" "$2" || true; }
+test_ids() { ls /etc/pve/nodes/*/qemu-server/ 2>/dev/null | sed -n 's/^\(95[0-9][0-9]\)\.conf$/\1/p'; }
+is_test_vm() { local id=$1; [ "$id" -ge 9500 ] && [ "$id" -le 9599 ] && qm config "$id" 2>/dev/null | grep -qE "^tags:.*\b$TAG\b"; }
+destroy_test_vm() {
+  local id=$1
+  is_test_vm "$id" || { log "refusing to delete VM $id (not a tagged test VM)"; return 1; }
+  qm stop "$id" --skiplock 1 >/dev/null 2>&1 || true
+  qm destroy "$id" --purge 1 --destroy-unreferenced-disks 1 --skiplock 1 >>"$LOG" 2>&1
+}
+cleanup() {
+  for id in $(test_ids); do is_test_vm "$id" && destroy_test_vm "$id"; done
+  for s in "$STORE" "$VMSTORE"; do pvesm status 2>/dev/null | awk '{print $1}' | grep -qx "$s" && pvesm remove "$s" >>"$LOG" 2>&1; done
+  proxmox-backup-manager datastore list --output-format json 2>/dev/null | grep -q "\"$PBSDS\"" && \
+    proxmox-backup-manager datastore remove "$PBSDS" >>"$LOG" 2>&1
+  for a in 'pve@pbs' 'pve@pbs!pve'; do proxmox-backup-manager acl update "/datastore/$PBSDS" DatastoreReader --auth-id "$a" --delete 1 >/dev/null 2>&1 || true; done
+  if zfs list "$DS" >/dev/null 2>&1; then
+    if zfs list -H -r -o name "$DS" | grep -vE "^$DS(/vms(/vm-95[0-9][0-9]-.*)?)?$" | grep -q .; then
+      log "NOT destroying $DS: unexpected datasets inside"; else zfs destroy -r "$DS" >>"$LOG" 2>&1 && log "removed $DS"; fi
+  fi
+  rm -f /root/.ort-files.list
+}
+die() { log "ABORT: $*"; echo "FAILED $(date '+%F %T') $*" > "$STATUS"; rep "ABORTED: $*"; cleanup; notify error "Off-site restore test aborted: $*"; exit 1; }
+
+exec 9>/run/pve-offsite-restore-test.lock; flock -n 9 || { echo "already running"; exit 0; }
+if [ "$MODE" = cleanup ]; then cleanup; log "cleanup done"; exit 0; fi
+: > "$REPORT"
+rep "=== Off-site restore test $(date '+%F %H:%M') for VMs: $VMS"
+
+# ---- preconditions
+pgrep -x vzdump >/dev/null && die "a VM backup is running"
+if [ "${NO_SYNC_WAIT:-0}" != 1 ]; then
+  for _ in $(seq 36); do pgrep -f "rclone sync /mnt/pve-backups/pbs" >/dev/null || break; log "waiting for the off-site sync to finish"; sleep 300; done
+  pgrep -f "rclone sync /mnt/pve-backups/pbs" >/dev/null && die "off-site sync still running after 3 h"
+fi
+if ! grep -q "^OK" /var/lib/pbs-offsite-sync.status || [ "$(systemctl show pbs-offsite-sync.service -p Result --value)" != success ]; then
+  rep "WARNING: the last off-site sync did not finish OK ($(cat /var/lib/pbs-offsite-sync.status)); the newest backups on Drive may be incomplete"; fi
+[ -z "$(test_ids)" ] || die "VMID(s) $(test_ids | tr '\n' ' ')already exist"
+zfs list "$DS" >/dev/null 2>&1 && die "$DS already exists (left from an earlier run? use --cleanup)"
+pvesm status | awk '{print $1}' | grep -qxE "$STORE|$VMSTORE" && die "temporary storage already defined (use --cleanup)"
+
+# ---- 1. download just these VMs' newest backups
+L=/root/.ort-files.list; PAIRS=""
+for id in $VMS; do   # newest snapshot of each VM that is ON GOOGLE DRIVE (the sync may lag the local backups)
+  r=$(rclone lsf --dirs-only "$SRC/vm/$id/" 2>/dev/null | grep '^20' | sort | tail -1 | tr -d /)
+  l=$(ls -1 /mnt/pve-backups/pbs/vm/$id/ 2>/dev/null | grep '^20' | sort | tail -1)
+  [ -n "$r" ] || die "VM $id has no backup on Google Drive"
+  [ "$r" = "$l" ] || rep "note: VM $id newest on Drive is $r, newest local is $l (sync lag) - testing $r"
+  PAIRS="$PAIRS $id:$r"
+done
+/usr/local/sbin/pbs-snapshot-files $PAIRS > "$L" || die "could not list the backup files"
+nfiles=$(wc -l < "$L"); need=$(( $(grep '^\.chunks/' "$L" | sed 's#^#/mnt/pve-backups/pbs/#' | xargs -d '\n' stat -c %s 2>/dev/null | awk '{s+=$1} END{print s+0}') ))
+rep "to download: $nfiles files, $((need/1024**3)) GB ($(grep -oE '^vm/[0-9]+/20[^/]+' "$L" | sort -u | tr '\n' ' '))"
+avail=$(zfs get -Hp -o value available VM); [ "$avail" -gt $((need*2 + 100*1024**3)) ] || die "not enough space on the VM pool"
+zfs create -o mountpoint=$MNT -o compression=off "$DS" || die "zfs create failed"
+mkdir -p "$DSDIR/.chunks"; t0=$SECONDS; log "downloading from $SRC"
+rclone copy "$SRC" "$DSDIR" --files-from "$L" --no-traverse --transfers 48 --checkers 48 \
+    --drive-pacer-min-sleep 10ms --drive-pacer-burst 200 --retries 5 --low-level-retries 20 \
+    --stats 15m --stats-one-line --stats-log-level NOTICE >>"$LOG" 2>&1; drc=$?
+got=$(du -sb "$DSDIR" | cut -f1); dt=$((SECONDS-t0))
+missing=$(sed "s#^#$DSDIR/#" "$L" | while read -r f; do [ -e "$f" ] || echo x; done | wc -l)
+rep "DOWNLOAD: $((got/1024**3)) GB in $((dt/60)) min (~$(( got*8/1000000/(dt>0?dt:1) )) Mbps), files missing: $missing"
+[ "$missing" = 0 ] || die "$missing backup files could not be downloaded from Google Drive (off-site copy incomplete) - rclone exit $drc"
+
+# ---- 2. register + verify
+# make the download look like a real PBS datastore: all 65536 chunk sub-folders, 0750, owned by
+# backup, plus the .lock file (PBS refuses a chunk store with other permissions)
+python3 - "$DSDIR/.chunks" <<'PYX'
+import os, sys
+base = sys.argv[1]
+for i in range(65536):
+    os.makedirs(os.path.join(base, f"{i:04x}"), exist_ok=True)
+PYX
+touch "$DSDIR/.lock"
+chown -R backup:backup "$DSDIR"
+chmod 755 "$DSDIR"; chmod 644 "$DSDIR/.lock"
+find "$DSDIR/.chunks" -type d -exec chmod 750 {} +
+proxmox-backup-manager datastore create "$PBSDS" "$DSDIR" --reuse-datastore true >>"$LOG" 2>&1 || die "PBS datastore create failed"
+for a in 'pve@pbs' 'pve@pbs!pve'; do proxmox-backup-manager acl update "/datastore/$PBSDS" DatastoreReader --auth-id "$a" >>"$LOG" 2>&1; done
+fp=$(sed -n '/^pbs: pbs-main/,/^$/s/^\s*fingerprint //p' /etc/pve/storage.cfg)
+pvesm add pbs "$STORE" --server 127.0.0.1 --datastore "$PBSDS" --username 'pve@pbs!pve' \
+     --password "$(cat /etc/pve/priv/storage/pbs-main.pw)" --fingerprint "$fp" --content backup \
+     --prune-backups keep-all=1 >>"$LOG" 2>&1 || die "PVE storage add failed"
+log "verifying the downloaded copy"; t0=$SECONDS
+proxmox-backup-manager verify "$PBSDS" > /tmp/ort-verify.log 2>&1; vrc=$?
+# count real problems only: PBS prints "(0 errors)" on every good snapshot
+verr=$(grep -iE "failed|corrupt|error" /tmp/ort-verify.log | grep -vc "(0 errors)"); cat /tmp/ort-verify.log >> "$LOG"; rm -f /tmp/ort-verify.log
+if [ $vrc = 0 ] && [ "$verr" = 0 ]; then vres=OK; else vres="PROBLEMS ($verr error lines, exit $vrc)"; fi
+rep "VERIFY of the downloaded copy: $vres ($(((SECONDS-t0)/60)) min)"
+
+# ---- 3. restore, boot, check, delete - one VM at a time
+zfs create "$DS/vms" || die "zfs create vms failed"
+pvesm add zfspool "$VMSTORE" --pool "$DS/vms" --sparse 1 --content images >>"$LOG" 2>&1 || die "temp VM storage add failed"
+pass=0; warn=0; fail=0; skipped=""
+for id in $VMS; do
+  [ "$(date +%H%M)" -ge $CUTOFF ] && { skipped="$skipped $id"; continue; }
+  vol=$(pvesm list "$STORE" --vmid "$id" 2>/dev/null | awk 'NR>1{print $1}' | sort | tail -1)
+  [ -n "$vol" ] || { rep "VM $id: FAIL - no backup in the downloaded copy"; fail=$((fail+1)); continue; }
+  tid=$((9400+id)); name=$(qm config "$id" 2>/dev/null | sed -n 's/^name: //p')
+  log "--- VM $id ($name): restoring $vol as $tid"; t0=$SECONDS
+  if ! qmrestore "$vol" "$tid" --storage "$VMSTORE" --unique 1 >>"$LOG" 2>&1; then
+    rep "VM $id $name: FAIL - restore failed (see log)"; fail=$((fail+1))
+    qm status $tid >/dev/null 2>&1 && qm set $tid --tags $TAG >/dev/null 2>&1 && destroy_test_vm $tid; continue; fi
+  rt=$((SECONDS-t0))
+  qm set "$tid" --name "ort-$id-${name:-vm}" --tags "$TAG" --onboot 0 >/dev/null
+  qm set "$tid" --delete startup >/dev/null 2>&1 || true
+  for k in $(qm config "$tid" | grep -oE '^(usb|hostpci)[0-9]+'); do qm set "$tid" --delete "$k" >/dev/null; done
+  for n in $(qm config "$tid" | grep -oE '^net[0-9]+'); do v=$(qm config "$tid" | sed -n "s/^$n: //p" | sed 's/,link_down=[01]//'); qm set "$tid" --"$n" "$v,link_down=1" >/dev/null; done
+  m=$(qm config "$tid" | sed -n 's/^memory: //p'); m=${m:-2048}; [ "$m" -gt $MAXMEM ] && m=$MAXMEM
+  c=$(qm config "$tid" | sed -n 's/^cores: //p'); c=${c:-1}; [ "$c" -gt $MAXCORES ] && c=$MAXCORES
+  qm set "$tid" --memory "$m" --balloon 0 --cores "$c" >/dev/null
+  used=$(zfs list -Hp -o used "$DS/vms" | awk '{printf "%.1f", $1/1024^3}')
+  ma=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
+  if [ "$ma" -lt $((m+8192)) ]; then rep "VM $id $name: WARN - restored OK (${rt}s, ${used} GB) but not booted: only ${ma} MB host memory free"; warn=$((warn+1)); destroy_test_vm $tid; continue; fi
+  qm start "$tid" >>"$LOG" 2>&1 || { rep "VM $id $name: FAIL - restored (${rt}s) but would not start"; fail=$((fail+1)); destroy_test_vm $tid; continue; }
+  result=""; detail=""
+  if qm config "$tid" | grep -qE '^agent: (1|enabled=1)'; then
+    for _ in $(seq 60); do qm agent "$tid" ping >/dev/null 2>&1 && break; sleep 5; done
+    if qm agent "$tid" ping >/dev/null 2>&1; then
+      hn=$(qm agent "$tid" get-host-name 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("host-name",""))' 2>/dev/null)
+      os=$(qm agent "$tid" get-osinfo 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("pretty-name",""))' 2>/dev/null)
+      sr=""; for _ in $(seq 36); do   # up to ~6 min: big VMs (voice) take a while to finish starting
+        sr=$(qm guest exec "$tid" --timeout 30 -- systemctl is-system-running 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("out-data","").strip())' 2>/dev/null)
+        [ "$sr" = starting ] || break; sleep 10; done
+      case $id in
+        116) svc="systemctl is-active AdGuardHome";;
+        112) svc="systemctl is-active smbd";;
+        113|115|117) svc="docker ps -q | wc -l";;
+        *) svc="";;
+      esac
+      sv=""; [ -n "$svc" ] && sv=$(qm guest exec "$tid" --timeout 60 -- bash -c "$svc" 2>/dev/null | python3 -c 'import json,sys;print(json.load(sys.stdin).get("out-data","").strip())' 2>/dev/null)
+      detail="host=$hn os='$os' state=${sr:-n/a}${svc:+ check[$svc]=${sv:-n/a}}"
+      result=PASS
+      case "$sr" in running|degraded|"") ;; *) result=WARN;; esac
+      if [ -n "$svc" ]; then { [ "$sv" = active ] || [ "${sv:-0}" -gt 0 ] 2>/dev/null; } || result=WARN; fi
+    else result=FAIL; detail="guest agent never answered (5 min)"; fi
+  else
+    sleep 180
+    if qm status "$tid" | grep -q running; then
+      qm shutdown "$tid" --timeout 240 >/dev/null 2>&1
+      if qm status "$tid" | grep -q stopped; then result=PASS; detail="no guest agent; booted and shut down cleanly on request"
+      else result=WARN; detail="no guest agent; running but did not answer the shut-down request"; fi
+    else result=FAIL; detail="no guest agent; stopped by itself after starting"; fi
+  fi
+  rep "VM $id $name: $result - restore ${rt}s, ${used} GB; $detail"
+  case $result in PASS) pass=$((pass+1));; WARN) warn=$((warn+1));; *) fail=$((fail+1));; esac
+  destroy_test_vm "$tid" || rep "VM $id: could not delete test VM $tid"
+done
+[ -n "$skipped" ] && rep "NOT TESTED (20:30 cut-off reached):$skipped"
+
+# ---- 4. clean up and report
+cleanup
+left=$(test_ids | tr '\n' ' ')
+rep "CLEANUP: test VMs left: ${left:-none}; temp dataset $(zfs list $DS >/dev/null 2>&1 && echo STILL PRESENT || echo removed)"
+sum="Off-site restore test ($VMS): $pass passed, $warn warnings, $fail failed; verify $vres$([ -n "$skipped" ] && echo "; not tested:$skipped")"
+rep "$sum"
+if [ $fail -gt 0 ]; then st=error; elif [ $warn -gt 0 ] || [ -n "$skipped" ] || [ "$vres" != OK ]; then st=warning; else st=ok; fi
+echo "$(echo $st | tr a-z A-Z) $(date '+%F %T') $sum" > "$STATUS"
+notify "$st" "$sum (report: $REPORT on Proxmox)"

@@ -33,7 +33,12 @@ type AlertsConfig struct {
 	IgnoreServers []string `yaml:"ignore_servers,omitempty"`
 	// IgnoreUnits are failed units that are expected.
 	IgnoreUnits []string `yaml:"ignore_units,omitempty"`
-	Checks      []Check  `yaml:"checks,omitempty"`
+	// RebootAfterMin: alert when a server has needed a reboot this long
+	// (default 30, so a reboot right after an update round stays quiet; -1 = off).
+	// Unlike the other alerts this also covers ignore_servers (desktops):
+	// a pending reboot there is still worth knowing about.
+	RebootAfterMin int     `yaml:"reboot_after_min,omitempty"`
+	Checks         []Check `yaml:"checks,omitempty"`
 }
 
 // Check runs argv on a server every Every.
@@ -50,10 +55,11 @@ type watcher struct {
 	cfg   AlertsConfig
 	start time.Time
 
-	mu       sync.Mutex
-	active   map[string]string // alert key -> message while active
-	lastRun  map[string]time.Time
-	interval map[string]time.Duration
+	mu          sync.Mutex
+	active      map[string]string // alert key -> message while active
+	lastRun     map[string]time.Time
+	interval    map[string]time.Duration
+	rebootSince map[string]time.Time // agent ID -> first seen needing a reboot
 }
 
 func newWatcher(h *Hub, cfg AlertsConfig) (*watcher, error) {
@@ -66,7 +72,10 @@ func newWatcher(h *Hub, cfg AlertsConfig) (*watcher, error) {
 	if cfg.DiskPct <= 0 {
 		cfg.DiskPct = 90
 	}
-	w := &watcher{h: h, cfg: cfg, start: time.Now(), active: map[string]string{}, lastRun: map[string]time.Time{}, interval: map[string]time.Duration{}}
+	if cfg.RebootAfterMin == 0 {
+		cfg.RebootAfterMin = 30
+	}
+	w := &watcher{h: h, cfg: cfg, start: time.Now(), active: map[string]string{}, lastRun: map[string]time.Time{}, interval: map[string]time.Duration{}, rebootSince: map[string]time.Time{}}
 	for _, c := range cfg.Checks {
 		d, err := time.ParseDuration(c.Every)
 		if err != nil || d < time.Minute {
@@ -116,6 +125,7 @@ func (w *watcher) evaluate(now time.Time) {
 		}
 	})
 	offlineAfter := time.Duration(w.cfg.OfflineAfterMin) * time.Minute
+	w.rebootProblems(agents, now, problems)
 	for _, a := range agents {
 		if w.ignored(a.Name) {
 			continue
@@ -160,7 +170,43 @@ func (w *watcher) evaluate(now time.Time) {
 		}
 	}
 	w.mu.Unlock()
-	w.apply(problems, "offline:", "disk:", "unit:")
+	w.apply(problems, "offline:", "disk:", "unit:", "reboot:")
+}
+
+// rebootProblems adds "needs a reboot" for online servers whose latest health
+// sample has had reboot_required for RebootAfterMin. An offline server keeps
+// its current state (it is probably rebooting), so the alert does not flap.
+func (w *watcher) rebootProblems(agents []AgentRec, now time.Time, problems map[string]string) {
+	if w.cfg.RebootAfterMin < 0 {
+		return
+	}
+	after := time.Duration(w.cfg.RebootAfterMin) * time.Minute
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, a := range agents {
+		key := "reboot:" + a.ID
+		if !w.h.reg.online(a.ID) {
+			if msg, ok := w.active[key]; ok {
+				problems[key] = msg
+			}
+			continue
+		}
+		hl := w.h.healthOf(a.ID)
+		if hl == nil || !hl.RebootRequired {
+			delete(w.rebootSince, a.ID)
+			continue
+		}
+		since, ok := w.rebootSince[a.ID]
+		if !ok {
+			since = now
+			w.rebootSince[a.ID] = since
+		}
+		if msg, ok := w.active[key]; ok {
+			problems[key] = msg
+		} else if now.Sub(since) >= after {
+			problems[key] = fmt.Sprintf("%s needs a reboot (updates installed)", a.Name)
+		}
+	}
 }
 
 func (w *watcher) unitIgnored(u string) bool {

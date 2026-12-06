@@ -257,3 +257,74 @@ greyed preview from Zipformer, final text from Whisper + cleanup); it does not
 shorten stop-to-final. speaches' realtime/WebSocket mode would re-run Whisper
 repeatedly (>=2.5 s each on CPU): not worth it. Revisit after the app's speed
 fixes if the wait still feels long.
+
+## Status 2026-11-15
+- 29 dictations, accuracy 85 % (11-14) -> 94 % (11-15); 27 voice clips = 2.6 min of the 120 min needed
+  for the fine-tune (layer 3). The app's new Voice training screen (reading rounds + free talk) sends
+  training clips the same way (source=training) - the fastest way to reach 120 min.
+- Clip length is now measured server-side from the WAV (see voice-dictation.md, health check).
+- App fixes requested: docs/keyboard-review-2026-11-15.md.
+
+## Per-person personalisation (server side, deployed 2026-11-16, commit 690edf8)
+- `GET vk/personal` -> the person's stored profile JSON exactly as posted, or a seeded profile
+  `{"version":1,"updated_at":0,"seeded":true,"words":{word:[uses,newest_unix]}}` built from their
+  dictations + messages (top 3000 words), or `{}` when there is nothing to seed from. Never 404.
+- `POST vk/personal` -> full profile (any JSON object; unknown fields kept as sent; the app merges
+  before posting), replaces the old one; 200 `{"ok":true,"updated_at":<server unix time>}`;
+  >2 MB -> 413; not an object -> 400. Table `personal` (user PK, body, bytes, updated_at).
+  In `vk/export` as `personal: {updated_at, profile}`; removed by `DELETE vk/data`. Bodies never logged.
+- Several devices (2026-11-16): POST sets the stored profile's `updated_at` to the server's time
+  (strictly increasing per person) and GET returns that. Optional `"if_updated_at"` in the POST
+  body (never stored): if a stored profile exists with a different updated_at -> 409
+  `{"error":"changed","updated_at":<stored>}`; no stored profile -> stored as usual; without the
+  field -> stored as before.
+- Body limit 4 MB (2026-11-19; 413 above). Profile sections so far: version, updated_at, words,
+  learned, pairs, dictionary, touch, settings, fixes, blocked, confusion (stored as sent; unknown
+  fields kept).
+- `GET vk/me` adds `stt_model` only when the Whisper server lists the person's model
+  (`local/whisper-small.en-<user>`, as installed by train-voice.sh; list cached 60 s).
+- `POST /v1/audio/transcriptions` now goes gateway -> models-merge (voice/models-merge/merge.py)
+  -> speaches. A model that is not installed is swapped for Systran/faster-whisper-small.en before
+  sending (no surprise downloads); a model that fails to load (HTTP >= 400) is retried with the
+  default. Response header `X-VK-STT-Fallback: <asked model>` when that happened. Only the multipart
+  `model` value changes - prompt/audio/language are passed byte-for-byte.
+- Verified live 2026-11-16 (all checks in the chat report). Backups on voice:
+  /opt/voice/{vk-learn/learn.py,models-merge/merge.py,gateway/voice.conf}.bak-* (the earliest
+  timestamp of each is the pre-change original).
+
+## Voice training data + prompt fixes (2026-11-20, commits 7564805, d83e070)
+- train-voice.sh now exports with voice/vk-learn/export_clips.py. Label = what was SPOKEN: `raw`
+  plus only the person's own cleaned->final word edits (word-aligned onto raw). Skipped: cleanup
+  changed > 20 % of the words (ignoring punctuation, capitals, fillers and dictated punctuation
+  like "comma"), the person rewrote (> 4 words) or added (> 2 words) text, empty texts, clips
+  > 30 s. Voice-training clips (dictations.source = "training", stored from now on) use their
+  script text. `train-voice.sh <user> --dry-run` exports only.
+- Dry run 2026-11-20 for chris: 328 clips, kept 284 (33.3 min); skipped 27 reworded by cleanup,
+  10 rewritten, 5 > 30 s, 1 not alignable, 1 empty.
+- Whisper prompt (profile().whisper_prompt) capped at 250 chars (was 600), most-used words first;
+  the app adds ~180 chars of its own words + ~200 of previous text.
+- POST vk/audio stays capped at 20 MB; a 413 there never removes the dictation (it is stored first).
+- Seen: the learned vocabulary that feeds the prompt contains junk ("EventuallyYbe", "mkes",
+  "aGlow") - worth a cleanup/stricter rule later.
+
+## Learning fixes (2026-11-25, from a review of learn.db)
+
+- **Corrections vs rewrites:** an edit only becomes a replacement when before/after are similar
+  (difflib ratio >= 0.6 on letters, or same word count with each word similar; a single spoken word
+  -> symbols like "slash" -> "/" also counts). Rewrites ("Here is" -> "Give me") are stored as
+  corrections (stats) only.
+- **Vocabulary (= Whisper prompt):** a word is added only when its replacement is promoted
+  (count >= 2) or it is name-like: capitalised mid-sentence (judged with the correction's context),
+  or not an everyday dictionary word. Dictionary: /opt/voice/vk-learn/words.txt (Ubuntu wamerican,
+  lowercase entries; mounted as /app/words.txt). Note "aglow" is a dictionary word, so brand names
+  like aGlow need promotion.
+- **cleanup_avoid:** never COMMON words; shown only at count >= 3.
+- **drop_endings** (new in GET profile): a deletion (after = "") of a 1-3 word sentence ending in
+  . ? ! that is followed by a new sentence or nothing, seen 2+ times -> e.g. ["Kama"]; everyday
+  phrases ("Come on.") are never included. The app strips these from transcripts.
+- **Whisper VAD:** models-merge adds vad_filter=true when the request doesn't set it
+  (STT_VAD_DEFAULT, "" = off); response header X-VK-VAD: default-on | as-sent. speaches v0.8.2
+  supports vad_filter on /v1/audio/transcriptions.
+- One-off clean-up: `docker exec voice-learn python /app/learn.py --clean <vocab words...>`
+  (removes COMMON words from avoid, rewrites from replacements, the listed vocabulary words).
+  Run 2026-11-25; DB backup /opt/voice/learn/learn.db.bak-20261125-133651.

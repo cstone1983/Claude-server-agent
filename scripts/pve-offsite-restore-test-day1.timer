@@ -1,0 +1,9 @@
+[Unit]
+Description=Off-site restore test day 1 (one time)
+
+[Timer]
+OnCalendar=2026-11-30 08:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

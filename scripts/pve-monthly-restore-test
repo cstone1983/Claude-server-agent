@@ -1,0 +1,62 @@
+#!/bin/bash
+# pve-monthly-restore-test: first Monday of each month (timer, 08:00).
+#  1. Off-site restore test of this month's group of VMs (/etc/pve-monthly-restore-test.conf,
+#     one line per month, rotating): download their newest backups from Google Drive, verify,
+#     restore each as a test VM (network unplugged), boot, check, delete
+#     (pve-offsite-restore-test --run). Backed-up VMs on no line are added automatically.
+#  2. App test in a sealed network: Solar + its database VM (n8n) restored from the local
+#     backup server, website + database checked, deleted (/root/isolated-restore-test/run.sh).
+#  3. One combined report to n8n (source restore-test-monthly): Telegram on pass and on failure.
+# pve-monthly-restore-test --dry-run   shows which VMs the next run would test
+# pve-monthly-restore-test --all       test EVERY backed-up VM now (rotation not advanced)
+# Log: /var/log/pve-monthly-restore-test.log  State (next line): /var/lib/pve-monthly-restore-test.next
+set -u
+CONF=/etc/pve-monthly-restore-test.conf; NEXT=/var/lib/pve-monthly-restore-test.next
+LOG=/var/log/pve-monthly-restore-test.log
+ISO=/root/isolated-restore-test/run.sh; ISOLOG=/var/log/isolated-restore-test.log
+OSTATUS=/var/lib/pve-offsite-restore-test.status
+log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+report() { [ -x /usr/local/sbin/backup-report ] && /usr/local/sbin/backup-report restore-test-monthly "$1" "$2" || true; }
+
+exec 9>/run/pve-monthly-restore-test.lock
+flock -n 9 || { echo "already running" >&2; exit 0; }
+
+mapfile -t ROT < <(grep -vE '^\s*(#|$)' "$CONF")
+n=${#ROT[@]}; [ "$n" -gt 0 ] || { report error "monthly restore test: no groups in $CONF"; exit 1; }
+i=$(cat "$NEXT" 2>/dev/null || echo 0); [[ "$i" =~ ^[0-9]+$ ]] && [ "$i" -lt "$n" ] || i=0
+backed=$(ls /mnt/pve-backups/pbs/vm 2>/dev/null | grep -E '^[0-9]+$' | sort -n)
+listed=" $(printf '%s ' "${ROT[@]}") "
+vms=""; skipped=""
+for v in ${ROT[$i]}; do echo "$backed" | grep -qx "$v" && vms="$vms $v" || skipped="$skipped $v"; done
+for v in $backed; do case "$listed" in *" $v "*) ;; *) vms="$vms $v"; log "VM $v is on no rotation line: added to this run";; esac; done
+vms=$(echo $vms)
+ALL=0; if [ "${1:-}" = --all ] || [ "${2:-}" = --all ]; then ALL=1; vms=$(echo $backed); skipped=""; fi
+[ "${1:-}" = --dry-run ] && { [ $ALL = 1 ] && echo "would test ALL: $vms" && exit 0; echo "would test line $((i+1))/$n: $vms${skipped:+ (skipped:$skipped)}"; exit 0; }
+LOCKREF=/run/pve-monthly-restore-test.started; touch "$LOCKREF"
+[ $ALL = 1 ] && log "=== FULL restore test (all backed-up VMs, rotation unchanged): $vms"
+[ $ALL = 1 ] || log "=== monthly restore test: line $((i+1))/$n -> VMs: $vms${skipped:+ (skipped, no backup:$skipped)}"
+
+# 1. off-site restore test (it reports its own result as offsite-restore-test too)
+orc=0
+if [ -n "$vms" ]; then
+  /usr/local/sbin/pve-offsite-restore-test --run "$vms" >> "$LOG" 2>&1; orc=$?
+  ores=$(sed -E 's/^[A-Z]+ [0-9-]+ [0-9:]+ //' "$OSTATUS" 2>/dev/null)
+  ostate=$(cut -d' ' -f1 "$OSTATUS" 2>/dev/null)
+  [ -n "$(find "$OSTATUS" -newer "$LOCKREF" 2>/dev/null)" ] || { ostate=NO-RESULT; ores="the off-site test wrote no result this run"; }
+else ores="no VMs this month"; ostate=OK; fi
+log "off-site part: rc=$orc $ostate $ores"
+
+# 2. sealed-network app test (Solar website + database)
+start=$(wc -l < "$ISOLOG" 2>/dev/null || echo 0)
+"$ISO" >> "$LOG" 2>&1; irc=$?
+ires=$(tail -n +$((start+1)) "$ISOLOG" 2>/dev/null | grep -oE 'RESULT: [0-9]+ passed, [0-9]+ failed' | tail -1)
+ifail=$(echo "$ires" | grep -oE '[0-9]+ failed' | cut -d' ' -f1)
+log "app part: rc=$irc ${ires:-no result}"
+
+[ $ALL = 1 ] || echo $(( (i+1) % n )) > "$NEXT"
+summary="$([ $ALL = 1 ] && echo Full || echo Monthly) restore test: off-site [$vms] -> ${ostate:-?} ${ores:-no status}; Solar app test (website + database, sealed network) -> ${ires:-no result}${skipped:+; skipped (no backup):$skipped}"
+if [ "$orc" = 0 ] && [ "$ostate" = OK ] && [ "$irc" = 0 ] && [ "${ifail:-1}" = 0 ]; then
+  log "=== PASS: $summary"; report ok "$summary"
+else
+  log "=== PROBLEM: $summary"; report error "$summary (log: $LOG on Proxmox)"
+fi

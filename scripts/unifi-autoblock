@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# Block UniFi clients by device name (hostname or alias), whatever MAC address they use.
+# Phones with "randomised MAC" get a new address each time a block hits them, so a
+# per-MAC block never sticks. Names to block: /etc/unifi-autoblock.conf (one per line,
+# case-insensitive, # comments). Run every 30 s by unifi-autoblock.timer.
+# Undo: remove the name from the conf (or stop the timer) and unblock the MACs in the
+# UniFi app (Client Devices -> blocked), or: unifi POST net:cmd/stamgr '{"cmd":"unblock-sta","mac":"..."}'
+import json, os, subprocess, sys
+
+CONF = "/etc/unifi-autoblock.conf"
+
+def unifi(*a):
+    r = subprocess.run(["/usr/local/bin/unifi", *a], capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip()[:200])
+    return r.stdout
+
+try:
+    names = {l.split("#")[0].strip().lower() for l in open(CONF)} - {""}
+except FileNotFoundError:
+    names = set()
+if not names:
+    sys.exit(0)
+
+# The UDM sometimes answers 500/502/503, an empty or cut-off reply, or not at all (reboots,
+# Network app restarts). A one-off miss only skips one 30 s check, so it is logged but not a
+# failure; the unit fails (-> server alert) only after FAIL_AFTER seconds of misses in a row.
+STATE = "/run/unifi-autoblock.fail-since"
+FAIL_AFTER = 600
+try:
+    online = json.loads(unifi("GET", "net:stat/sta"))["data"]
+except Exception as e:
+    import time
+    now = time.time()
+    try:
+        since = float(open(STATE).read())
+    except Exception:
+        since = now
+        open(STATE, "w").write(str(now))
+    mins = (now - since) / 60
+    print(f"could not read clients ({mins:.0f} min in a row): {str(e)[:150]}", flush=True)
+    sys.exit(1 if now - since >= FAIL_AFTER else 0)
+try:
+    os.remove(STATE)
+except FileNotFoundError:
+    pass
+
+for c in online:
+    ids = {(c.get("hostname") or "").lower(), (c.get("name") or "").lower()} - {""}
+    hit = ids & names
+    if not hit:
+        continue
+    mac = c["mac"]
+    try:
+        unifi("POST", "net:cmd/stamgr", json.dumps({"cmd": "block-sta", "mac": mac}))
+        msg = f"Auto-blocked {sorted(hit)[0]} (new MAC {mac}, IP {c.get('ip')}, Wi-Fi {c.get('essid')})"
+        print(msg, flush=True)
+        subprocess.run(["/usr/local/bin/server-notify", msg], capture_output=True, timeout=20)
+    except Exception as e:
+        print(f"block of {mac} failed: {e}", flush=True)

@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly disaster-recovery kit (20:15)
+
+[Timer]
+OnCalendar=*-*-* 20:15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

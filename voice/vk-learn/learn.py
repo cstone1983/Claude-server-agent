@@ -32,7 +32,9 @@ Endpoints (JSON; paths relative to /v1/vk/):
   POST   audio?dictation=<id>   body = the audio (Content-Type audio/wav, audio/ogg, ...)
   GET    profile?app=<pkg>[&category=chat|email|other]
                             -> {"version","vocabulary","replacements","whisper_prompt",
-                                "cleanup_style","cleanup_avoid","style_examples"}
+                                "cleanup_style","cleanup_avoid","style_examples","drop_endings"}
+                            drop_endings: 1-3 word sentences the person deleted 2+ times at the
+                            end of a chunk/dictation (stray Whisper endings, e.g. "Kama") - strip them
   GET    stats              -> {"days":[...], "totals":{...}, "audio":{...}}
   GET    learned            -> {"vocabulary":[...],"replacements":[...],"avoid":[...]}
   DELETE learned/<id>       (id like "v12", "r3" or "a5")
@@ -42,7 +44,7 @@ Endpoints (JSON; paths relative to /v1/vk/):
   DELETE data               -> forget everything for this user (audio included)
   GET    health             (no user needed)
 """
-import difflib, json, os, re, shutil, sqlite3, threading, time, urllib.request
+import difflib, io, json, os, re, shutil, sqlite3, sys, threading, time, urllib.request, wave
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -54,9 +56,15 @@ RETENTION_DAYS = int(os.environ.get("VK_RETENTION_DAYS", "365"))
 OLLAMA = os.environ.get("VK_OLLAMA", "http://ollama:11434")
 STYLE_MODEL = os.environ.get("VK_STYLE_MODEL", "qwen2.5:7b")
 STYLE_HOUR_UTC = int(os.environ.get("VK_STYLE_HOUR_UTC", "8"))   # 08:00 UTC = 03:00 Eastern
+STT = os.environ.get("VK_STT", "http://speaches:8000")         # Whisper server (for per-person models)
+MAX_PERSONAL = 4 * 1024 * 1024     # vk/personal profile body limit (app doc: "up to about 4 MB")
 PROMOTE_AFTER = 2          # identical correction / removal seen this often -> active
+AVOID_AFTER = 3            # a word cleanup added and the user removed this often -> cleanup_avoid
+SIMILAR = 0.6              # a correction only teaches when before/after are this similar (letters)
+DROP_AFTER = 2             # a 1-3 word sentence deleted this often at a chunk/dictation end -> drop_endings
+DICT_FILE = os.environ.get("VK_DICT", "/app/words.txt")   # English word list (lowercase entries = dictionary words)
 MAX_EDITS, MAX_LEN, MAX_MSG, MAX_AUDIO = 20, 200, 4000, 20 * 1024 * 1024
-VOCAB_CAP, PROMPT_CHARS = 100, 600
+VOCAB_CAP, PROMPT_CHARS = 100, 250   # Whisper prompt: the app adds ~180 chars of its own + ~200 of previous text
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9'’.-]*[A-Za-z0-9]|[A-Za-z]")
 AUDIO_TYPES = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/ogg": "ogg",
                "audio/opus": "opus", "audio/mp4": "m4a", "audio/m4a": "m4a", "audio/mpeg": "mp3",
@@ -124,7 +132,18 @@ def init():
           id INTEGER PRIMARY KEY, user TEXT NOT NULL, dictation_id INTEGER, path TEXT NOT NULL,
           text TEXT, bytes INTEGER, audio_ms INTEGER, created TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS audio_user ON audio(user, created);
+        CREATE TABLE IF NOT EXISTS personal(
+          user TEXT PRIMARY KEY, body TEXT NOT NULL, bytes INTEGER, updated_at INTEGER NOT NULL,
+          created TEXT NOT NULL);
         """)
+
+
+def migrate():
+    """Columns added after the first release."""
+    with db() as c:
+        cols = {r[1] for r in c.execute("PRAGMA table_info(dictations)")}
+        if "source" not in cols:     # "training" = voice-training program (scripted text), else dictation
+            c.execute("ALTER TABLE dictations ADD COLUMN source TEXT")
 
 
 def bump(c, user):
@@ -169,6 +188,73 @@ def strip_shared_punct(before, after):
     return before.strip(EDGE_PUNCT), after.strip(EDGE_PUNCT)
 
 
+def load_dictionary():
+    """Lowercase entries of an English word list (capitalised entries are names, not
+    'everyday words'). Falls back to COMMON if the list is missing."""
+    try:
+        with open(DICT_FILE, encoding="utf-8", errors="ignore") as f:
+            words = {w.strip() for w in f if w.strip() and w[0].islower()}
+        words = {w.replace("’", "'") for w in words if not w.endswith("'s")}   # skip possessive forms
+        print(f"dictionary: {len(words)} words from {DICT_FILE}", flush=True)
+        return words | COMMON
+    except OSError:
+        print(f"dictionary: {DICT_FILE} missing - only the small COMMON list is used", flush=True)
+        return set(COMMON)
+
+
+DICTIONARY = None
+
+
+def is_dictionary_word(w):
+    global DICTIONARY
+    if DICTIONARY is None:
+        DICTIONARY = load_dictionary()
+    w = w.lower().replace("’", "'")
+    return w in DICTIONARY or (w.endswith("s") and w[:-1] in DICTIONARY)
+
+
+LETTERS = re.compile(r"[^a-z]")
+
+
+def letters(s):
+    return LETTERS.sub("", s.lower())
+
+
+def similar(before, after):
+    """Is this a correction of what was heard (similar letters), not a rewrite?
+    'Clod'->'Claude', 'at Glow, and'->'aGlow' yes; 'Here is'->'Give me', 'dog'->'talk' no.
+    A single spoken word -> symbols/number ('slash'->'/') also counts."""
+    b, a = letters(before), letters(after)
+    if not a:
+        return len(before.split()) == 1 and bool(after.strip())
+    if not b:
+        return False
+    if difflib.SequenceMatcher(None, b, a).ratio() >= SIMILAR:
+        return True
+    bw, aw = before.split(), after.split()
+    return len(bw) == len(aw) and all(
+        letters(x) and letters(y) and difflib.SequenceMatcher(None, letters(x), letters(y)).ratio() >= SIMILAR
+        for x, y in zip(bw, aw))
+
+
+NAME_WORD = re.compile(r"[A-Za-z][A-Za-z'’-]+")
+
+
+def name_like(w, after, context):
+    """Capitalised in the middle of a sentence, or not an everyday dictionary word.
+    Plain words only (no domains like 'mine.lol', no digits)."""
+    if not NAME_WORD.fullmatch(w) or len(w) < 3 or w.lower() in COMMON:
+        return False
+    if not is_dictionary_word(w):
+        return True
+    if not w[0].isupper():
+        return False
+    first = WORD.findall(after)[:1] == [w]
+    left = (context or "").split("___")[0].rstrip()
+    sentence_start = first and (not left or left[-1] in ".!?\n")
+    return not sentence_start
+
+
 def add_vocab(c, user, word, t):
     if len(word) >= 2 and word.lower() not in COMMON:
         c.execute("INSERT INTO vocabulary(user, word, count, last_seen) VALUES(?,?,1,?) "
@@ -178,8 +264,11 @@ def add_vocab(c, user, word, t):
     return False
 
 
-def learn_edit(c, user, before, after):
-    """Turn one correction into learned items. Returns True if anything changed."""
+def learn_edit(c, user, before, after, context=""):
+    """Turn one correction into learned items. Returns True if anything changed.
+    Every correction is stored (stats); only SIMILAR ones (a misheard word, not a
+    rewrite) become replacements, and a word only reaches the vocabulary (= the
+    Whisper prompt) once its replacement is promoted or when it is name-like."""
     before, after = strip_shared_punct(before, after)
     if not before or not after or before == after:
         return False                       # pure insertions/deletions (e.g. removed filler) teach nothing
@@ -189,15 +278,44 @@ def learn_edit(c, user, before, after):
         return False                       # too big to be a single correction
     if all_common(before) and all_common(after):
         return False                       # grammar-style fix of everyday words: needs context, no blind rule
+    if not similar(before, after):
+        return False                       # a rewrite ("Here is" -> "Give me"), not a correction
     t = now()
     c.execute("INSERT INTO replacements(user, src, dst, count, last_seen) VALUES(?,?,?,1,?) "
               "ON CONFLICT(user, src, dst) DO UPDATE SET count = count + 1, last_seen = excluded.last_seen",
               (user, before, after, t))
+    count = c.execute("SELECT count FROM replacements WHERE user=? AND src=? AND dst=?",
+                      (user, before, after)).fetchone()[0]
     before_words = {w.lower() for w in WORD.findall(before)}
     for w in WORD.findall(after):
-        if w.lower() not in before_words:
+        if w.lower() not in before_words and (count >= PROMOTE_AFTER or name_like(w, after, context)):
             add_vocab(c, user, w, t)
     return True
+
+
+def ending_key(before, context):
+    """If this deletion looks like a stray Whisper ending - a 1-3 word sentence on its
+    own at the end of a chunk/dictation - return it without punctuation, else None."""
+    b = (before or "").strip()
+    if not b or b[-1] not in ".!?" or not (1 <= len(b.split()) <= 3):
+        return None
+    right = (context or "").partition("___")[2].strip()
+    if right and not right[0].isupper():
+        return None                        # the sentence continues after it: a real edit
+    key = b.strip(EDGE_PUNCT)
+    if not key or all_common(key):
+        return None                        # never strip everyday phrases like "Come on."
+    return key
+
+
+def drop_endings(c, user):
+    counts, forms = {}, {}
+    for r in c.execute("SELECT before, context FROM corrections WHERE user=? AND coalesce(after,'')=''", (user,)):
+        k = ending_key(r["before"], r["context"])
+        if k:
+            counts[k.lower()] = counts.get(k.lower(), 0) + 1
+            forms.setdefault(k.lower(), k)
+    return [forms[k] for k, n in sorted(counts.items(), key=lambda x: -x[1]) if n >= DROP_AFTER]
 
 
 def words(text):
@@ -213,7 +331,8 @@ def learn_dictation(c, user, raw, cleaned, final, low_conf):
     if raw and cleaned and final:
         raw_w, final_w = set(words(raw)), set(words(final))
         for w in set(words(cleaned)):
-            if w not in raw_w and w not in final_w and len(w) >= 2:
+            # never everyday words: telling cleanup to avoid "it" or "for" breaks sentences
+            if w not in raw_w and w not in final_w and len(w) >= 2 and w not in COMMON:
                 c.execute("INSERT INTO avoid(user, word, count, last_seen) VALUES(?,?,1,?) "
                           "ON CONFLICT(user, word) DO UPDATE SET count = count + 1, last_seen = excluded.last_seen",
                           (user, w, t))
@@ -259,7 +378,8 @@ def profile(c, user, app=None, category=None):
         "SELECT src, dst, count FROM replacements WHERE user=? AND count >= ? ORDER BY count DESC",
         (user, PROMOTE_AFTER))]
     avoid = [r["word"] for r in c.execute(
-        "SELECT word FROM avoid WHERE user=? AND count >= ? ORDER BY count DESC LIMIT 30", (user, PROMOTE_AFTER))]
+        "SELECT word FROM avoid WHERE user=? AND count >= ? ORDER BY count DESC LIMIT 30", (user, AVOID_AFTER))
+        if r["word"] not in COMMON]
     prompt = ""
     for w in vocab:                        # Whisper "prompt": known words, kept short
         nxt = (prompt + ", " + w) if prompt else w
@@ -284,7 +404,9 @@ def profile(c, user, app=None, category=None):
             "cleanup_style": safe_style(style["style"]) if style else "",
             # style_examples kept for compatibility but always empty: full example
             # messages in the cleanup prompt got copied into new dictations.
-            "cleanup_avoid": avoid, "category": category or "", "style_examples": []}
+            "cleanup_avoid": avoid, "category": category or "", "style_examples": [],
+            # stray Whisper endings this person keeps deleting (e.g. "Kama"); the app strips them
+            "drop_endings": drop_endings(c, user)}
 
 
 def stats(c, user, days=30):
@@ -430,11 +552,71 @@ def delete_audio(c, user):
     return n
 
 
+_stt_cache = {"t": 0.0, "ids": set()}
+
+
+def stt_models():
+    """Model ids the Whisper server can serve right now (cached for a minute)."""
+    if time.time() - _stt_cache["t"] > 60:
+        try:
+            with urllib.request.urlopen(STT + "/v1/models", timeout=5) as r:
+                _stt_cache["ids"] = {m.get("id") for m in json.load(r).get("data", []) if m.get("id")}
+            _stt_cache["t"] = time.time()
+        except Exception:
+            pass        # keep the last known list
+    return _stt_cache["ids"]
+
+
+def personal_stt_model(user, available=None):
+    """The person's own fine-tuned Whisper model (installed by train-voice.sh as
+    local/whisper-small.en-<user>) once the Whisper server can serve it, else ""."""
+    ids = stt_models() if available is None else available
+    want = f"local/whisper-small.en-{user}"
+    if want in ids:
+        return want
+    mine = sorted(i for i in ids if i.startswith("local/") and i.endswith(f"-{user}"))
+    return mine[0] if mine else ""
+
+
+def unix(iso):
+    try:
+        return int(datetime.fromisoformat(iso).timestamp())
+    except (TypeError, ValueError):
+        return 0
+
+
+def seed_personal(c, user, cap=3000):
+    """A starting profile for a person without one: lowercase word -> [uses, newest use]
+    from their stored dictations and messages. {} when there is nothing to seed from."""
+    counts = {}
+    rows = list(c.execute("SELECT coalesce(nullif(final,''), cleaned, raw) t, created FROM dictations WHERE user=?",
+                          (user,))) + list(c.execute("SELECT text t, created FROM messages WHERE user=?", (user,)))
+    for r in rows:
+        ts = unix(r["created"])
+        for w in WORD.findall(r["t"] or ""):
+            w = w.lower().strip(".'’-")
+            if not w:
+                continue
+            n, last = counts.get(w, (0, 0))
+            counts[w] = (n + 1, max(last, ts))
+    if not counts:
+        return {}
+    top = sorted(counts.items(), key=lambda kv: (-kv[1][0], kv[0]))[:cap]
+    return {"version": 1, "updated_at": 0, "seeded": True, "words": {w: [n, t] for w, (n, t) in top}}
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "vk-learn"
 
     def reply(self, code, obj):
         body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def reply_raw(self, code, body):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -460,8 +642,21 @@ class H(BaseHTTPRequestHandler):
     def raw_body(self, limit):
         n = int(self.headers.get("Content-Length") or 0)
         if n > limit:
+            self.discard(n)
             raise ValueError("body too large")
         return self.rfile.read(n) if n else b""
+
+    def discard(self, n, cap=64 * 1024 * 1024):
+        """Read and drop an oversized body so the client gets a clean 413 instead of a
+        broken connection mid-upload (the gateway already caps bodies at 50 MB)."""
+        if n > cap:
+            self.close_connection = True
+            return
+        while n > 0:
+            chunk = self.rfile.read(min(n, 1024 * 1024))
+            if not chunk:
+                break
+            n -= len(chunk)
 
     def body(self):
         return json.loads(self.raw_body(256 * 1024) or b"{}")
@@ -487,8 +682,18 @@ class H(BaseHTTPRequestHandler):
         with db() as c:
             if path == "me":
                 name = next((u["name"] for u in users() if u["user"] == user), user)
-                return self.reply(200, {"user": user, "name": name, "device": device,
-                                        "household": self.household})
+                out = {"user": user, "name": name, "device": device, "household": self.household}
+                m = personal_stt_model(user)
+                if m:
+                    out["stt_model"] = m       # app sends it as `model`; transcriptions fall back if it fails
+                return self.reply(200, out)
+            if path == "personal":
+                r = c.execute("SELECT body, updated_at FROM personal WHERE user=?", (user,)).fetchone()
+                if r:
+                    prof = json.loads(r["body"])
+                    prof["updated_at"] = r["updated_at"]          # the server's time is the version
+                    return self.reply(200, prof)
+                return self.reply(200, seed_personal(c, user))   # never 404: the app reads that as "no endpoint"
             if path == "profile":
                 return self.reply(200, profile(c, user, (q.get("app") or [None])[0],
                                                (q.get("category") or [None])[0]))
@@ -513,6 +718,8 @@ class H(BaseHTTPRequestHandler):
                     out[t] = [dict(r) for r in c.execute(f"SELECT * FROM {t} WHERE user=?", (user,))]
                 out["audio"] = [{k: r[k] for k in ("id", "dictation_id", "text", "bytes", "audio_ms", "created")}
                                 for r in c.execute("SELECT * FROM audio WHERE user=?", (user,))]
+                r = c.execute("SELECT body, updated_at FROM personal WHERE user=?", (user,)).fetchone()
+                out["personal"] = {"updated_at": r["updated_at"], "profile": json.loads(r["body"])} if r else None
                 return self.reply(200, out)
         self.reply(404, {"error": "not found"})
 
@@ -523,6 +730,8 @@ class H(BaseHTTPRequestHandler):
             return self.no_user()
         if path == "audio":
             return self.post_audio(user, q)
+        if path == "personal":
+            return self.post_personal(user)
         if path == "style/rebuild":
             threading.Thread(target=rebuild_styles, args=(user,), daemon=True).start()
             return self.reply(202, {"ok": True, "note": "rebuilding in the background (about a minute)"})
@@ -545,7 +754,10 @@ class H(BaseHTTPRequestHandler):
                               (user, clean(b.get("device"), 64) or device, clean(b.get("app"), 128),
                                clean(b.get("lang"), 8), clean(b.get("stt_model"), 128), before, after,
                                clean(e.get("context"), MAX_LEN), clean(b.get("ts"), 40), t))
-                    learned += learn_edit(c, user, before, after)
+                    context = clean(e.get("context"), MAX_LEN)
+                    learned += learn_edit(c, user, before, after, context)
+                    if not after.strip() and ending_key(before, context):
+                        learned += 1               # may change drop_endings: bump the profile version
                 if learned:
                     bump(c, user)
             return self.reply(200, {"ok": True, "stored": min(len(edits), MAX_EDITS), "learned": learned})
@@ -572,16 +784,51 @@ class H(BaseHTTPRequestHandler):
             with lock, db() as c:
                 cur = c.execute(
                     "INSERT INTO dictations(user, client_id, device, app, category, lang, stt_model, raw, cleaned, final,"
-                    " audio_ms, low_conf, timings, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " audio_ms, low_conf, timings, created, source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (user, clean(str(b.get("id") or ""), 64), device, clean(b.get("app"), 128),
                      clean(b.get("category"), 16) or "other", clean(b.get("lang"), 8), clean(b.get("stt_model"), 128),
                      raw, cleaned, final, audio_ms, json.dumps([w for w in low if isinstance(w, str)][:30]),
-                     json.dumps(timings)[:2000], now()))
+                     json.dumps(timings)[:2000], now(), clean(b.get("source"), 16) or "dictation"))
                 learned = learn_dictation(c, user, raw, cleaned, final, low)
                 if learned:
                     bump(c, user)
             return self.reply(200, {"ok": True, "id": cur.lastrowid, "learned": learned})
         self.reply(404, {"error": "not found"})
+
+    def post_personal(self, user):
+        """Store the person's whole personalisation profile (format version 1), replacing
+        the old one. The app merges before posting; unknown fields are kept as sent."""
+        try:
+            data = self.raw_body(MAX_PERSONAL)
+        except ValueError:
+            return self.reply(413, {"error": "profile too large (max 4 MB)"})
+        try:
+            prof = json.loads(data or b"{}")
+        except Exception:
+            return self.reply(400, {"error": "invalid JSON"})
+        if not isinstance(prof, dict):
+            return self.reply(400, {"error": "profile must be a JSON object"})
+        # Several devices per person: optimistic concurrency. "if_updated_at" is the updated_at the
+        # device merged from (0 / the seed's time when it saw no stored profile); never stored.
+        has_if = "if_updated_at" in prof
+        want = prof.pop("if_updated_at", None)
+        try:
+            want = int(want) if want is not None else None
+        except (TypeError, ValueError):
+            return self.reply(400, {"error": "if_updated_at must be unix seconds"})
+        with lock, db() as c:
+            r = c.execute("SELECT updated_at FROM personal WHERE user=?", (user,)).fetchone()
+            if has_if and r and r["updated_at"] != want:
+                return self.reply(409, {"error": "changed", "updated_at": r["updated_at"]})
+            t = int(time.time())
+            if r and t <= r["updated_at"]:
+                t = r["updated_at"] + 1      # always moves forward, so a stale if_updated_at never matches
+            prof["updated_at"] = t           # the server's time is the profile's version
+            body = json.dumps(prof, ensure_ascii=False, separators=(",", ":"))
+            c.execute("INSERT INTO personal(user, body, bytes, updated_at, created) VALUES(?,?,?,?,?) "
+                      "ON CONFLICT(user) DO UPDATE SET body=excluded.body, bytes=excluded.bytes, "
+                      "updated_at=excluded.updated_at", (user, body, len(body.encode()), t, now()))
+        return self.reply(200, {"ok": True, "updated_at": t})
 
     def post_audio(self, user, q):
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -605,9 +852,14 @@ class H(BaseHTTPRequestHandler):
             path = os.path.join(folder, f"{d['id']}.{ext}")
             with open(path, "wb") as f:
                 f.write(data)
+            # The clip's own length counts (the app's audio_ms can be 0 or stale).
+            ms = wav_ms(data) if ext == "wav" else None
+            ms = ms or d["audio_ms"] or 0
+            if ms and not d["audio_ms"]:
+                c.execute("UPDATE dictations SET audio_ms=? WHERE id=?", (ms, d["id"]))
             c.execute("DELETE FROM audio WHERE user=? AND dictation_id=?", (user, d["id"]))
             c.execute("INSERT INTO audio(user, dictation_id, path, text, bytes, audio_ms, created) VALUES(?,?,?,?,?,?,?)",
-                      (user, d["id"], path, d["final"] or d["cleaned"], len(data), d["audio_ms"], now()))
+                      (user, d["id"], path, d["final"] or d["cleaned"], len(data), ms, now()))
         return self.reply(200, {"ok": True, "dictation": d["id"], "bytes": len(data)})
 
     def do_DELETE(self):
@@ -619,7 +871,7 @@ class H(BaseHTTPRequestHandler):
             if path == "data":
                 counts = {t: c.execute(f"DELETE FROM {t} WHERE user=?", (user,)).rowcount
                           for t in ("corrections", "messages", "dictations", "replacements", "vocabulary", "avoid",
-                                    "styles", "meta")}
+                                    "styles", "meta", "personal")}
                 counts["audio"] = delete_audio(c, user)
                 return self.reply(200, {"ok": True, "deleted": counts})
             if path == "audio":
@@ -637,8 +889,61 @@ class H(BaseHTTPRequestHandler):
         print("%s %s" % (self.command, self.path.split("?")[0]), flush=True)
 
 
+def wav_ms(data):
+    """Length of a WAV clip in ms, or None if it can't be read."""
+    try:
+        with wave.open(io.BytesIO(data)) as w:
+            return int(w.getnframes() * 1000 / w.getframerate()) if w.getframerate() else None
+    except Exception:
+        return None
+
+
+def backfill_audio_ms():
+    """Measure stored WAV clips whose length was recorded as 0 (older app builds)."""
+    n = 0
+    with lock, db() as c:
+        for r in c.execute("SELECT id, dictation_id, path FROM audio WHERE coalesce(audio_ms,0)=0").fetchall():
+            try:
+                with open(r["path"], "rb") as f:
+                    ms = wav_ms(f.read()) if r["path"].endswith(".wav") else None
+            except OSError:
+                ms = None
+            if ms:
+                c.execute("UPDATE audio SET audio_ms=? WHERE id=?", (ms, r["id"]))
+                c.execute("UPDATE dictations SET audio_ms=? WHERE id=? AND coalesce(audio_ms,0)=0", (ms, r["dictation_id"]))
+                n += 1
+    if n:
+        print(f"backfilled the length of {n} audio clip(s)", flush=True)
+
+
+def clean_learned(remove_vocab=()):
+    """One-off clean-up after the 2026-11-25 learning fixes: everyday words out of
+    'avoid', rewrites out of 'replacements', the given words out of 'vocabulary'.
+    The raw corrections stay (stats)."""
+    with lock, db() as c:
+        avoid = [r["word"] for r in c.execute("SELECT DISTINCT word FROM avoid") if r["word"] in COMMON]
+        for w in avoid:
+            c.execute("DELETE FROM avoid WHERE word=?", (w,))
+        reps = [r for r in c.execute("SELECT id, src, dst FROM replacements") if not similar(r["src"], r["dst"])]
+        for r in reps:
+            c.execute("DELETE FROM replacements WHERE id=?", (r["id"],))
+        vocab = [w for w in remove_vocab if c.execute("DELETE FROM vocabulary WHERE word=?", (w,)).rowcount]
+        for r in c.execute("SELECT DISTINCT user FROM corrections").fetchall():
+            bump(c, r["user"])
+    print("avoid: removed everyday words", avoid)
+    print("replacements: removed rewrites", [f"{r['src']!r}->{r['dst']!r}" for r in reps])
+    print("vocabulary: removed", vocab)
+
+
+if __name__ == "__main__" and "--clean" in sys.argv:
+    init(); migrate()
+    clean_learned(sys.argv[sys.argv.index("--clean") + 1:])
+    sys.exit(0)
+
 if __name__ == "__main__":
     init()
+    migrate()
+    backfill_audio_ms()
     threading.Thread(target=purge_loop, daemon=True).start()
     threading.Thread(target=nightly_loop, daemon=True).start()
     print(f"vk-learn on :8082, db {DB}, retention {RETENTION_DAYS} days, style model {STYLE_MODEL} "

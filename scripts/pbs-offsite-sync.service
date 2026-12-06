@@ -7,6 +7,6 @@ RequiresMountsFor=/mnt/pve-backups
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/pbs-offsite-sync
-TimeoutStartSec=20h
+TimeoutStartSec=72h
 Nice=10
 IOSchedulingClass=idle
