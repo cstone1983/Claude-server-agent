@@ -798,6 +798,27 @@ Result 2026-12-06 (nothing installed):
   **UDM disk (8 TB, slot 1, single disk) "at risk": 113 bad sectors, 94% full - replace / add a 2nd.**
 - Dell R630: BIOS 2.19.0 (2023-12), iDRAC 2.86 (believed to be the final releases).
 
+## Update round 2026-12-06 (everything except Proxmox kernel 7.0)
+- VMs: full-upgrade on all; reboots one at a time, each verified: jessy-desktop + Ubuntu-Anthony
+  (gnome-shell; nobody logged in; jessy took ~4 min to come back), AI-recipes, Fileshare, solar
+  (/api/health ok), voice (boots its 7.0.0-44 default, 5 containers up), n8n last (hub drops for
+  ~2 min; agents reconnect by themselves). Vm-finance/cpu-share: no reboot needed.
+- Proxmox: 20 packages (PBS 4.2.15, pve-cluster 9.1.18, openssl 3.5.10, kernel 7.0.14-32 installed
+  only). Still pinned: /etc/default/grub.d/proxmox-kernel-pin.cfg sets GRUB_DEFAULT to 6.8.12-43
+  (no proxmox-boot-uuids; GRUB boots via that, first menuentry being 7.0 does not matter). Not rebooted.
+- HA: Core 2026.12.0 (`ha core update --backup` via the hub agent, ~9 min); apps Cloudflared,
+  OpenCode 3.5.4, Homeway 3.2.0, Claude Terminal Pro 2.5.12 (built locally, ~5 min); 11 HACS incl.
+  Fujitsu Airstage 1.10.1 (all 7 heads fine after). ha-mcp 9.4.0 needs Core 2026.12 first.
+  ha_manage_updates install times out on app updates (they keep running): use `ha apps update
+  <slug> --backup` through the hub instead.
+- UniFi apps: `unifi POST /api/controllers/<app>/update '{}'` starts an app update (Talk 5.4.11,
+  Access 4.3.26, InnerSpace 1.4.3, Network 11.1.61). During the Network update the USP plug showed
+  disconnected for a few minutes, then all devices state 1 (UK Ultra included).
+- Gotcha: rebooting n8n while HA restarts makes HA's start-up call to the n8n hvac-sequencer
+  webhook fail (530). Restart HA and n8n at different times.
+- Seen after, not caused by the round: LG ThinQ (smartthinq) "invalid credential" (accept new
+  terms in the LG app); 3 Eight Sleep/AC climate entities already unavailable before.
+
 ## Update round 2026-11-26 (all servers)
 - Packages on all Linux servers except HA (updates itself). Proxmox: 67 + 6 new, pve-manager
   9.3.1, qemu 11.1.3-4; still running kernel 6.8.12-43 (7.0.14-30 installed) - not rebooted.
