@@ -749,6 +749,26 @@ Telegram on PASS (short) and on any problem; 07:30 check alerts if no OK in 37 d
 - Noticed 2026-11-28: VM 112 got a second disk `vm-112-disk-1` (1 TB, thick) on `VM`, and
   /mnt/pve-backups is 74% (was 40% on 11-26) - check before the next backups.
 
+## homebrain VM 118 (built 2026-12-07; second brain app, app not installed yet)
+- VM 118 "homebrain" (tags homebrain;second-brain): Ubuntu 26.04.1 minimal, 2 vCPU host, 4 GB
+  (balloon 0), q35, onboot startup order=3. Disks on `VM`, both thin (refreservation=none):
+  scsi0 32 GB system; scsi1 64 GB data = ext4 label homebrain-data, mounted /srv/homebrain by UUID
+  (nofail,discard), owned by stonec - Postgres + photos go there so it can grow on its own.
+- Servers VLAN 10, **static** 10.10.11.118/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1,
+  search lan.stoneyshome.com; UDM static DNS homebrain.lan.stoneyshome.com. TZ America/New_York.
+- Docker 29.1 + Compose 2.40 (Ubuntu packages), qemu-guest-agent, unattended-upgrades. Users admin
+  (hub key, NOPASSWD sudo, password locked) + stonec (user key, sudo, docker, no password yet).
+  SSH password logins on, root key-only.
+- 118.fw: policy_in DROP; 22 from +trusted; icmp. API port: rule from 10.10.11.117 (auth/tunnel) and
+  10.10.11.102 (n8n) to be added once the app's port is known. Tested: SSH blocked from n8n.
+- Nightly PBS job (21:30) includes 118; monthly restore test adds it automatically (no rotation line).
+- Hub agent "homebrain" v0.1.31 + fallback_hub_urls. Joined by SSH from n8n (hub key is
+  /root/.ssh/ha_ssh there) with `csa-hub join-token --quiet`, through a temporary 22-from-n8n rule.
+- Install recipe (kept): /root/vm118-install on Proxmox (seed/user-data, vmlinuz/initrd from the ISO),
+  seed ISO local:iso/cidata-118.iso. Autoinstall with 2 disks: `storage.layout.match.size: smallest`
+  so it installs on the system disk. 118.fw must be written with cat/sed (write_file can't chmod in
+  /etc/pve). Install took 11 min.
+
 ## Private inventory (2026-11-27)
 - Personal details (people, device owners, IPs/MACs, addresses, secret-file locations) live ONLY in
   the root-only folder `/root/homelab-private/` on n8n, never in this repo:
