@@ -761,6 +761,12 @@ Telegram on PASS (short) and on any problem; 07:30 check alerts if no OK in 37 d
   SSH password logins on, root key-only.
 - 118.fw: policy_in DROP; 22 from +trusted; icmp. API port: rule from 10.10.11.117 (auth/tunnel) and
   10.10.11.102 (n8n) to be added once the app's port is known. Tested: SSH blocked from n8n.
+- 2026-12-07 (user OK): 118.fw + UDP 5353 from 10.10.1.0/24 and 10.10.10.0/23 (mDNS, incl. the UDM
+  relay 10.10.10.1) and TCP 8080 (app, container homebrain-api-1) from 10.10.1.0/24 (phones). Backup
+  /root/118.fw.bak-20261207211550. Verified compiled; 8080 + 22 still blocked from n8n. UDM mDNS was
+  already on (mode all, all networks) and Internal->Servers is allowed, so no UniFi change. Open:
+  nothing advertises mDNS yet (API is on a Docker bridge; needs host network or avahi on the VM);
+  API /health returns 503 (unhealthy); 8080 from auth/n8n not added.
 - Nightly PBS job (21:30) includes 118; monthly restore test adds it automatically (no rotation line).
 - Hub agent "homebrain" v0.1.31 + fallback_hub_urls. Joined by SSH from n8n (hub key is
   /root/.ssh/ha_ssh there) with `csa-hub join-token --quiet`, through a temporary 22-from-n8n rule.
