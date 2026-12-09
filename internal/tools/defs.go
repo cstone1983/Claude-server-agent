@@ -128,7 +128,33 @@ type (
 	}
 
 	PolicyViewArgs struct{}
+
+	// HomebrainImageArgs: one Home Brain photo attachment, shown as an image.
+	HomebrainImageArgs struct {
+		AttachmentID string `json:"attachment_id"`
+		Size         int    `json:"size,omitempty"`
+	}
 )
+
+// Home Brain preview sizes (long side, pixels), matching the homebrain CLI.
+const (
+	HomebrainPreviewDefault = 1024
+	HomebrainPreviewMin     = 64
+	HomebrainPreviewMax     = 2048
+)
+
+// HomebrainImage is the structured result of homebrain_image (agent -> hub).
+// The hub turns it into an MCP image block plus a short text block; the
+// base64 never goes into any text output.
+type HomebrainImage struct {
+	AttachmentID string `json:"attachment_id"`
+	MIMEType     string `json:"mime_type"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	TakenAt      string `json:"taken_at,omitempty"`
+	Bytes        int    `json:"bytes"`
+	ImageBase64  string `json:"image_base64"`
+}
 
 type Prop struct {
 	Type  string
@@ -389,6 +415,16 @@ var All = []Def{
 	{
 		Name: "policy_view", Title: "View policy", ReadOnly: true,
 		Description: "Show the server's effective policy: built-in read-only commands, local allow/deny rules and hub-managed rules.",
+	},
+	{
+		Name: "homebrain_image", Title: "Home Brain photo", ReadOnly: true,
+		Description: "See a Home Brain photo attachment as an image. Runs `homebrain get` with a preview on the server (normally \"homebrain\") and returns the picture as an image block, plus one text line with the attachment id, width, height and taken_at. " +
+			"Read-only; never needs approval. Only for Home Brain image attachments (use the attachment's id, not an entry's), on one server at a time.",
+		Props: map[string]Prop{
+			"attachment_id": {Type: "string", Desc: "The attachment's id (a UUID), e.g. from homebrain get or search."},
+			"size":          {Type: "integer", Desc: "Long side of the preview in pixels (default 1024, max 2048; about 1600 helps to read small print)."},
+		},
+		Required: []string{"attachment_id"},
 	},
 	{
 		Name: "audit_log", Title: "Audit log", ReadOnly: true,
