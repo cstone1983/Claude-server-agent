@@ -284,6 +284,13 @@ func (e *Executor) Handle(ctx context.Context, call *proto.Call) *proto.Result {
 		}
 		return e.updateServer(ctx, call, a)
 
+	case "homebrain_image":
+		var a tools.HomebrainImageArgs
+		if err := parse(&a); err != nil {
+			return errResult("%v", err)
+		}
+		return e.homebrainImage(ctx, call, a)
+
 	case "policy_view":
 		s := e.policy.Snapshot()
 		b, _ := json.MarshalIndent(s, "", "  ")

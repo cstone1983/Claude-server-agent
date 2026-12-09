@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,14 +113,56 @@ func (h *Hub) mcpServer() *mcp.Server {
 				caller = callerFrom(nil)
 			}
 			out := h.Invoke(ctx, caller, def.Name, req.Params.Arguments)
-			text := out.Text
-			if text == "" {
-				text = "(no output)"
-			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: out.IsError}, nil
+			return toolResult(def.Name, out), nil
 		})
 	}
 	return s
+}
+
+// toolResult turns an Outcome into MCP content. homebrain_image becomes an
+// image block (the picture itself, which Claude can see) plus a short text
+// block; its base64 never goes into text. Everything else is one text block.
+func toolResult(name string, out Outcome) *mcp.CallToolResult {
+	text := out.Text
+	if text == "" {
+		text = "(no output)"
+	}
+	if name == "homebrain_image" && !out.IsError {
+		img, err := homebrainImageFrom(out.Data)
+		if err != nil {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "homebrain_image: " + err.Error() + " (is the agent on this server older than the hub? update it with update_server)"}}, IsError: true}
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{
+			&mcp.TextContent{Text: text},
+			&mcp.ImageContent{Data: img.raw, MIMEType: img.MIMEType},
+		}}
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: out.IsError}
+}
+
+type homebrainImg struct {
+	tools.HomebrainImage
+	raw []byte
+}
+
+func homebrainImageFrom(data any) (homebrainImg, error) {
+	var hi homebrainImg
+	raw, ok := data.(json.RawMessage)
+	if !ok || len(raw) == 0 {
+		return hi, errors.New("the agent sent no image")
+	}
+	if err := json.Unmarshal(raw, &hi.HomebrainImage); err != nil || hi.ImageBase64 == "" {
+		return hi, errors.New("the agent sent no image")
+	}
+	if !strings.HasPrefix(hi.MIMEType, "image/") {
+		return hi, fmt.Errorf("unexpected image type %q", hi.MIMEType)
+	}
+	b, err := base64.StdEncoding.DecodeString(hi.ImageBase64)
+	if err != nil || len(b) == 0 {
+		return hi, errors.New("the agent sent an image that is not valid base64")
+	}
+	hi.raw = b
+	return hi, nil
 }
 
 // hostGuard rejects requests whose Host is neither the public host nor
