@@ -834,6 +834,17 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## Update round 2026-12-09/10 + Proxmox reboot
+- All VMs full-upgrade, rebooted one at a time and verified (blog and app-store take 3-4 min to
+  come back; app-store's forgejo-runner restarts until Forgejo is up). adguard/n8n rebooted by the
+  Proxmox reboot instead of separately. thermostat-pi: 91 pkgs, own reboot still pending (new kernel).
+- Proxmox: 20+1 pkgs (libc6, dbus, samba, kernel 7.0.14-33 installed only). pve-safe-reboot
+  2026-12-10 19:05-19:13 (15 VMs stopped cleanly, blog slowest ~100 s, n8n last), host up ~19:15 on
+  the pinned 6.8.12-43; all 15 VMs autostarted; hub back without help.
+- After the reboot n8n's systemd-journal-flush timed out (all VMs booting at once): `journalctl
+  --flush` + reset-failed + start fixed it.
+- vm-health installed on adguard, app-store, auth, blog, homebrain (was missing).
+
 ## Update round 2026-12-06 (everything except Proxmox kernel 7.0)
 - VMs: full-upgrade on all; reboots one at a time, each verified: jessy-desktop + Ubuntu-Anthony
   (gnome-shell; nobody logged in; jessy took ~4 min to come back), AI-recipes, Fileshare, solar
