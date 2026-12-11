@@ -834,6 +834,20 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-11: agents v0.1.33, Pi reboot, HA updates
+- All 17 agents on v0.1.33 (`update_server all`). The HA add-on can't self-update
+  ("can't update itself") and predates update support: bump `CSA_VERSION` in
+  ha-addon/csa_agent/Dockerfile + `version` in config.yaml, push, `ha store reload`, then
+  install via HA `update.install` on `update.claude_server_agent_update` (0.1.33-1).
+- vm-health already present on every agent server (md5 db6a0506); not applicable to the HA add-on.
+- thermostat-pi rebooted: kernel 6.18.60 -> 6.18.65, thermostat service active.
+- HA: full backup dee402b2 (local + cloud, ~13 min incl. upload) first, then Z-Wave JS 1.13.0,
+  Claude Terminal Pro 2.5.14, Core 2026.12.0 -> 2026.12.2, ha-mcp 9.5.0 (Core restart).
+  All 7 heat pumps reporting afterwards. climate.air_conditioner (LG, smartthinq) was
+  already unavailable before the update.
+- UDM read (clients, reservations, port forwards, DHCP ranges, switch ports) for the
+  network doc; details are in the private doc, not here.
+
 ## Update round 2026-12-09/10 + Proxmox reboot
 - All VMs full-upgrade, rebooted one at a time and verified (blog and app-store take 3-4 min to
   come back; app-store's forgejo-runner restarts until Forgejo is up). adguard/n8n rebooted by the
