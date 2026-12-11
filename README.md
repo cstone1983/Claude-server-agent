@@ -136,6 +136,7 @@ Tools Claude gets:
 | `request_rule` | Propose an allow rule; it applies only after you approve it on the dashboard |
 | `update_server` | Check for, or (when you say so) install, a newer release |
 | `policy_view` / `audit_log` | See a server's rules and history |
+| `homebrain_image` | Show a Home Brain photo attachment to Claude as an image (runs `homebrain get` with a preview; read-only, one server at a time) |
 
 Every tool takes `server`: a name, `tag:<tag>` or `all`.
 

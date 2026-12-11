@@ -86,6 +86,9 @@ func (h *Hub) Invoke(ctx context.Context, caller Caller, tool string, args json.
 	if err != nil {
 		return Outcome{Text: err.Error(), IsError: true}
 	}
+	if tool == "homebrain_image" && (len(targets) != 1 || strings.HasPrefix(server, "tag:") || server == "all") {
+		return Outcome{Text: "homebrain_image works on one server at a time: give its name (normally \"homebrain\")", IsError: true}
+	}
 	if m == nil {
 		m = map[string]json.RawMessage{}
 	}
