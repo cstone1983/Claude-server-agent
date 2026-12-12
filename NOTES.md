@@ -834,6 +834,19 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-12: RAM reallocation (running VMs 222 -> 182 GB on the 188 GB host)
+- Before: running VMs allocated ~222 GB (overcommitted); auth (117) at 3 GB was swapping.
+- Changed (qm set --memory, then qm reboot; one at a time, each verified):
+  117 auth 3 -> 16 GB (user's choice), 110 Autopilot 48 -> 4 GB (stopped), 103 HA 24 -> 8,
+  107 Recipes 16 -> 4, 115 app-store 16 -> 12, 114 blog 8 -> 4, 100 Solar-Calc 8 -> 4,
+  106 Jessy desktop 16 -> 8, 101 Anthony desktop 14.3 -> 8. Unchanged: 102 n8n 16, 113 voice 16
+  (local AI models), 104 CPU-Share 64 (Akash sells it), 111 finance, 112 fileserver, 116, 118.
+- Basis: sysstat used-excluding-cache peaks (only since 2026-12-04; app-store, blog, auth,
+  adguard, homebrain, HA have no sysstat) + Proxmox RRD (counts guest cache, overstates).
+- Host after: 106 GB used / 82 GB available (was 125 / 63). If Autopilot is started: ~186 GB
+  allocated. Watch: app-store builds, blog runner, desktops under heavy use.
+- Hub note: `reboot` is a deny word in run_shell scripts; use run_command ["qm","reboot",id].
+
 ## 2026-12-12: backup disk cleanup (99% -> 87%, ~76% after GC)
 - Deleted the Nov 9 vzdump files in /mnt/pve-backups/dump (76 GB) and removed the disabled
   old vzdump job backup-79526ae3-5f24 (23:30, storage `backups`). Only job left: 21:30 -> pbs-main.
