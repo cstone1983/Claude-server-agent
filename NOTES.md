@@ -834,6 +834,20 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-12: update round (16 servers, no restarts needed)
+- One server at a time: `apt-get update && full-upgrade -o Dpkg::Options::=--force-confold
+  && autoremove`, then service checks. No kernel updates anywhere, so no restarts.
+- Docker 29.10.2 on voice, solar, Vm-finance, n8n (containers restarted, all back; on n8n the
+  hub + cloudflared are systemd and stayed up). Vm-finance: Starhaul caddy/scheduler wait for
+  nakama health, back ~30 s later; its Csa-hub connector blipped once.
+- blog: docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin, docker-buildx-plugin
+  are on `apt-mark hold` (reason not recorded) - left as is.
+- Pi: Chromium/Samba/ImageMagick updated (thermostat is a Python app, Chromium not running);
+  autoremove dropped the old 6.12.47 kernels.
+- Left over everywhere: Ubuntu *phased* updates (gnupg on 26.04 hosts, landscape-common,
+  tmux, libldap) - they install on their own as the rollout reaches 100%.
+- Proxmox and HA had nothing pending. homebrain now also runs a "pantry" app (3 containers).
+
 ## 2026-12-12: RAM reallocation (running VMs 222 -> 182 GB on the 188 GB host)
 - Before: running VMs allocated ~222 GB (overcommitted); auth (117) at 3 GB was swapping.
 - Changed (qm set --memory, then qm reboot; one at a time, each verified):
