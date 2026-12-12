@@ -7,8 +7,9 @@
 # Order matters (2026-11-29, after a restore test found a backup on Drive whose
 # pieces were not all uploaded yet):
 #   1. upload new chunks (the backup pieces) first, never deleting anything,
-#   2. then sync everything else: snapshot indexes, and delete what PBS pruned /
-#      garbage-collected locally.
+#   2. then copy everything else (snapshot indexes). Since 2026-12-12 nothing is
+#      deleted on Drive: local PBS keeps daily+weekly, Drive keeps every snapshot
+#      ever made (user choice; Drive has plenty of space). Undo: .bak-20261212.
 # So an index on Drive always has all its chunks already there, even if a run is
 # interrupted. Then:
 #   3. completeness check: every local chunk must be on Drive (count reported;
@@ -49,8 +50,8 @@ busy && fail "tonight's backups were still running after 3 hours"
 start=$SECONDS
 log "--- step 1: new chunks (backup pieces) first"
 rclone copy "$SRC/.chunks" "$DST/.chunks" "${OPTS[@]}" >> "$LOG" 2>&1 || fail "chunk upload failed (see $LOG)"
-log "--- step 2: indexes + deletions"
-rclone sync "$SRC" "$DST" --exclude "/.lock" "${OPTS[@]}" >> "$LOG" 2>&1 || fail "rclone sync failed (see $LOG)"
+log "--- step 2: snapshot indexes (copy only: Drive keeps what PBS prunes)"
+rclone copy "$SRC" "$DST" --exclude "/.lock" "${OPTS[@]}" >> "$LOG" 2>&1 || fail "rclone copy failed (see $LOG)"
 
 log "--- step 3: completeness check (every local chunk on Drive)"
 L=$(mktemp /tmp/offsite-local.XXXX); R=$(mktemp /tmp/offsite-remote.XXXX)
