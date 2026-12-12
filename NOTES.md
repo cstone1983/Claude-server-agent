@@ -840,12 +840,19 @@ Result 2026-12-06 (nothing installed):
 - PBS prune job main-retention: keep-daily 1 + keep-weekly 1 (keep-monthly 2 dropped, user's
   choice). Ran it once: 116 -> 37 snapshots. Referenced data 561 -> 518 GB; GC frees it at the
   first 13:00 run that is >24h05m after the chunks were last marked (so Dec 13).
-- Google Drive keeps everything (user: plenty of Drive space; only the local disk mattered):
-  pbs-offsite-sync step 2 changed from `rclone sync` to `rclone copy` before that night's run,
-  so nothing PBS prunes or GCs is deleted on Drive (backup of the old script:
-  /usr/local/sbin/pbs-offsite-sync.bak-20261212). Drive grows by roughly the daily churn
-  (~5 GB/day). The restore test still picks the newest snapshot on Drive. To restore an older
-  one: rclone copy the Drive datastore, open it as a PBS datastore, pick the snapshot.
+- Google Drive keeps the ORIGINAL retention (daily 1, weekly 1, monthly 2; user: plenty of
+  Drive space, only the local disk mattered). pbs-offsite-sync: step 2 is now `rclone copy`
+  (never deletes); new step 4 runs scripts/pbs-offsite-prune (installed in /usr/local/sbin):
+  PBS's own keep-daily/weekly/monthly selection (local time) per group on Drive, `rclone purge`
+  of the dropped snapshot folders, then deletes Drive chunks that no remaining Drive snapshot
+  references AND that are not in the local datastore. Safety: never drops a snapshot that is
+  still local or the newest of a group; aborts chunk deletion if an index can't be read or
+  >30% of chunks would go; step 4 runs only if step 3 found nothing missing; a failure
+  turns the run into a WARNING. `pbs-offsite-prune --dry-run` reports only.
+  First dry run (2026-12-12): 16 Dec 11 snapshots to drop, 0 chunks (pruned chunks still
+  local until PBS GC). Drive keeps Nov 30 / Dec 7 / Dec 12 per VM.
+  Old script versions: /usr/local/sbin/pbs-offsite-sync.bak-20261212 (sync with deletes).
+  The restore test still picks the newest snapshot on Drive.
 - /root/pbs-size-estimate.py (read-only): per-group "newest only" vs "all snapshots" size from
   the index files. VM 112 (fileserver) is ~318 GB of the ~485 GB floor.
 - host/fileserver-share has had no new snapshot since 2026-11-27: check whether that job still runs.

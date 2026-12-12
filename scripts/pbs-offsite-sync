@@ -7,9 +7,9 @@
 # Order matters (2026-11-29, after a restore test found a backup on Drive whose
 # pieces were not all uploaded yet):
 #   1. upload new chunks (the backup pieces) first, never deleting anything,
-#   2. then copy everything else (snapshot indexes). Since 2026-12-12 nothing is
-#      deleted on Drive: local PBS keeps daily+weekly, Drive keeps every snapshot
-#      ever made (user choice; Drive has plenty of space). Undo: .bak-20261212.
+#   2. then copy everything else (snapshot indexes), never deleting: local PBS keeps
+#      daily+weekly since 2026-12-12, Drive keeps the original daily 1 / weekly 1 /
+#      monthly 2, applied in step 4 by pbs-offsite-prune. Old version: .bak-20261212.
 # So an index on Drive always has all its chunks already there, even if a run is
 # interrupted. Then:
 #   3. completeness check: every local chunk must be on Drive (count reported;
@@ -63,10 +63,22 @@ if rclone lsf -R --files-only --fast-list "$DST/.chunks" > "$R" 2>>"$LOG"; then
 else missing=unknown; total=$(wc -l < "$L"); fi
 rm -f "$L" "$R"
 
-size=$(du -sh "$SRC" 2>/dev/null | cut -f1)
-msg="PBS datastore ($size) synced to Google Drive in $(( (SECONDS - start) / 60 )) min; $total chunks, missing on Drive: $missing"
-log "=== done: $msg"
+# Step 4 (since 2026-12-12): Drive keeps the original retention (daily 1, weekly 1,
+# monthly 2) while the local disk keeps only daily + weekly. Only when Drive is complete.
+log "--- step 4: Drive retention (daily 1, weekly 1, monthly 2) + unused chunk clean-up"
+prune_ok=1; prune="skipped (Drive copy not complete)"
 if [ "$missing" = 0 ]; then
+  P=$(mktemp /tmp/offsite-prune.XXXX)
+  if /usr/local/sbin/pbs-offsite-prune > "$P" 2>&1; then
+    prune="Drive retention: $(grep -oE 'remove on Drive: [0-9]+' "$P" | grep -oE '[0-9]+') old snapshots, $(grep -oE 'unused to delete: [0-9]+' "$P" | grep -oE '[0-9]+') unused chunks removed"
+  else prune_ok=0; prune="Drive retention FAILED: $(tail -1 "$P")"; fi
+  cat "$P" >> "$LOG"; rm -f "$P"
+fi
+
+size=$(du -sh "$SRC" 2>/dev/null | cut -f1)
+msg="PBS datastore ($size) synced to Google Drive in $(( (SECONDS - start) / 60 )) min; $total chunks, missing on Drive: $missing; $prune"
+log "=== done: $msg"
+if [ "$missing" = 0 ] && [ "$prune_ok" = 1 ]; then
   echo "OK $(date '+%F %T') $msg" > "$STATUS"; report ok "$msg"
 else
   echo "WARNING $(date '+%F %T') $msg" > "$STATUS"; report warning "$msg"
