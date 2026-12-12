@@ -840,8 +840,12 @@ Result 2026-12-06 (nothing installed):
 - PBS prune job main-retention: keep-daily 1 + keep-weekly 1 (keep-monthly 2 dropped, user's
   choice). Ran it once: 116 -> 37 snapshots. Referenced data 561 -> 518 GB; GC frees it at the
   first 13:00 run that is >24h05m after the chunks were last marked (so Dec 13).
-- pbs-offsite-sync mirrors the datastore (`rclone sync`), so Google Drive follows the same
-  retention: no monthly history anywhere now (HA keeps its own history via its add-on + cloud).
+- Google Drive keeps everything (user: plenty of Drive space; only the local disk mattered):
+  pbs-offsite-sync step 2 changed from `rclone sync` to `rclone copy` before that night's run,
+  so nothing PBS prunes or GCs is deleted on Drive (backup of the old script:
+  /usr/local/sbin/pbs-offsite-sync.bak-20261212). Drive grows by roughly the daily churn
+  (~5 GB/day). The restore test still picks the newest snapshot on Drive. To restore an older
+  one: rclone copy the Drive datastore, open it as a PBS datastore, pick the snapshot.
 - /root/pbs-size-estimate.py (read-only): per-group "newest only" vs "all snapshots" size from
   the index files. VM 112 (fileserver) is ~318 GB of the ~485 GB floor.
 - host/fileserver-share has had no new snapshot since 2026-11-27: check whether that job still runs.
