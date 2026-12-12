@@ -847,6 +847,14 @@ Result 2026-12-06 (nothing installed):
 - Left over everywhere: Ubuntu *phased* updates (gnupg on 26.04 hosts, landscape-common,
   tmux, libldap) - they install on their own as the rollout reaches 100%.
 - Proxmox and HA had nothing pending. homebrain now also runs a "pantry" app (3 containers).
+- Follow-up same day: phased updates forced in (`-o APT::Get::Always-Include-Phased-Updates=true
+  upgrade`) on all 10 servers that had them; blog Docker unheld -> 29.10.2 -> re-held (same 5
+  packages; containers kept running). No apt updates left anywhere.
+- UDM: only UniFi Protect had an update: 7.3.74 -> 7.4.114 via
+  `unifi POST /api/controllers/protect/update '{}'`. It shows state "failed"/offline with
+  installState "updating" for ~7 min (normal), then active. Both G5 cameras CONNECTED and
+  recording. UniFi OS 6.0.19, Network 11.1.61, switch, APs, USP-Plug all current. Camera
+  check: `unifi GET /proxy/protect/api/cameras`. Recording disk (md5) still "atrisk", 113 bad sectors.
 
 ## 2026-12-12: RAM reallocation (running VMs 222 -> 182 GB on the 188 GB host)
 - Before: running VMs allocated ~222 GB (overcommitted); auth (117) at 3 GB was swapping.
