@@ -834,6 +834,25 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-13: k3s on cpu-share crashes during the nightly backup -> backup throttled
+- Alert: akash-provider-watchdog.service failed 2026-12-12 21:56. Cause: k3s exited 21:55
+  (embedded etcd "apply request took too long" -> apiserver handler timeouts -> fatal), systemd
+  restarted it 21:57. The watchdog ran in between: its log query failed silently (counted as
+  "no orders"), then `kubectl delete` was refused -> exit 1.
+- Pattern: 19 k3s exits in 14 days, nearly all 21:40-22:35 = the 21:30 PBS backup window, on
+  nights with FULL reads (after VM/host restarts: Dec 7, 10, 12; full reads at 300-1100 MiB/s).
+  Normal incremental nights (dirty bitmaps, 70-160 MiB/s) had none. ~7.9k of 8.7k slow-etcd
+  warnings in 3 days fell 21:00-22:59.
+- Fixes:
+  1. Nightly job 77805c21: `bwlimit 204800` (200 MiB/s). Undo: `pvesh set ... --delete bwlimit`.
+  2. VM 110 Autopilot (stopped, unchanged; no dirty bitmap so 200 GB full read nightly)
+     removed from the job's vmid list. Its existing snapshots stay (prune keeps the newest).
+  3. pbs-offsite-sync waits up to 5 h (was 3 h) for the backup.
+  4. scripts/akash-provider-watchdog (on cpu-share in /usr/local/sbin): skips when /readyz
+     fails or the log can't be read; a failed restart is retried next run (exit 0).
+- Expected backup time: normal nights ~6 min (was ~11, half of it VM 110); after VM restarts
+  ~1-1.5 h; after a host restart 1.5-3.5 h (depends on whether sparse zeros count to bwlimit).
+
 ## 2026-12-12: update round (16 servers, no restarts needed)
 - One server at a time: `apt-get update && full-upgrade -o Dpkg::Options::=--force-confold
   && autoremove`, then service checks. No kernel updates anywhere, so no restarts.
