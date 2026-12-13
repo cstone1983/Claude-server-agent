@@ -42,10 +42,12 @@ flock -n 9 || { echo "already running" >&2; exit 0; }
 log "=== off-site sync started"
 [ -d "$SRC/.chunks" ] || fail "$SRC is not a PBS datastore (disk not mounted?)"
 
-# Wait for tonight's backups (VM backup and file server backup) to finish, up to 3 hours.
+# Wait for tonight's backups (VM backup and file server backup) to finish, up to 5 hours
+# (the VM backup is speed-limited to 200 MiB/s since 2026-12-12; a full read after a
+# host restart can take ~3.5 h).
 busy() { pgrep -x vzdump >/dev/null || ! flock -n /run/pve-fileserver-backup.lock true; }
-for _ in $(seq 180); do busy || break; sleep 60; done
-busy && fail "tonight's backups were still running after 3 hours"
+for _ in $(seq 300); do busy || break; sleep 60; done
+busy && fail "tonight's backups were still running after 5 hours"
 
 start=$SECONDS
 log "--- step 1: new chunks (backup pieces) first"
