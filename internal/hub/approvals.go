@@ -92,17 +92,23 @@ func (a *approvals) list() []Approval {
 
 func (h *Hub) expireApprovals() {
 	ttl := time.Duration(h.cfg.ApprovalTTLMin) * time.Minute
+	changed := false
 	h.appr.mu.Lock()
-	defer h.appr.mu.Unlock()
 	for id, ap := range h.appr.m {
 		age := time.Since(ap.CreatedAt)
 		if ap.Status == StatusPending && age > ttl {
 			ap.Status = StatusExpired
 			close(ap.decided)
+			changed = true
 		}
 		if age > ttl+24*time.Hour {
 			delete(h.appr.m, id)
+			changed = true
 		}
+	}
+	h.appr.mu.Unlock()
+	if changed {
+		h.saveApprovals()
 	}
 }
 
@@ -126,6 +132,7 @@ func (h *Hub) newApproval(agent *AgentRec, call *proto.Call, na *proto.NeedsAppr
 	h.appr.mu.Lock()
 	h.appr.m[id] = ap
 	h.appr.mu.Unlock()
+	h.saveApprovals()
 	// The suggested rule is logged so the activity page can turn this action
 	// into an "always allow" rule later, also after a hub restart.
 	h.audit.Write(audit.Entry{Event: "approval_requested", Server: agent.Name, Tool: call.Tool, Caller: call.Caller, Summary: na.Summary, ApprovalID: id,
@@ -154,7 +161,9 @@ func (h *Hub) Decide(id string, approve, always bool, scope, via string) (*Appro
 	}
 	ap.DecidedAt = time.Now().UTC()
 	if ap.Kind == "rule" {
-		return h.decideRule(ap, approve, via)
+		res, err := h.decideRule(ap, approve, via)
+		h.saveApprovals()
+		return res, err
 	}
 	if approve {
 		ap.Status = StatusApproved
@@ -165,6 +174,7 @@ func (h *Hub) Decide(id string, approve, always bool, scope, via string) (*Appro
 	close(ap.decided)
 	snap := *ap
 	h.appr.mu.Unlock()
+	h.saveApprovals()
 	if h.tg != nil {
 		go h.tg.decided(snap, via)
 	}
@@ -189,6 +199,7 @@ func (h *Hub) Decide(id string, approve, always bool, scope, via string) (*Appro
 		h.appr.mu.Lock()
 		ap.RuleID = ruleID
 		h.appr.mu.Unlock()
+		h.saveApprovals()
 	}
 	return &snap, nil
 }
@@ -206,6 +217,7 @@ func (h *Hub) proposeRule(caller Caller, r policy.Rule, scope, reason string) *A
 	h.appr.mu.Lock()
 	h.appr.m[id] = ap
 	h.appr.mu.Unlock()
+	h.saveApprovals()
 	h.audit.Write(audit.Entry{Event: "rule_requested", Caller: caller.Name, Summary: ap.Summary, ApprovalID: id})
 	go h.notify(*ap)
 	return ap
@@ -317,6 +329,7 @@ func (h *Hub) executeApproved(ctx context.Context, id string, maxTier string) (*
 	ap.ran = make(chan struct{})
 	ran := ap.ran
 	h.appr.mu.Unlock()
+	h.saveApprovals()
 
 	// Run detached from the caller: a client that stops waiting (tool-call
 	// timeouts are about a minute) must not abort the action or let it run
@@ -325,6 +338,7 @@ func (h *Hub) executeApproved(ctx context.Context, id string, maxTier string) (*
 		defer close(ran)
 		res, err := h.callAgent(context.Background(), agentID, call)
 		h.appr.mu.Lock()
+		defer h.saveApprovals() // runs after the unlock below (defers run last-in, first-out)
 		defer h.appr.mu.Unlock()
 		switch {
 		case err == nil:

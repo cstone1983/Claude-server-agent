@@ -749,6 +749,32 @@ Telegram on PASS (short) and on any problem; 07:30 check alerts if no OK in 37 d
 - Noticed 2026-11-28: VM 112 got a second disk `vm-112-disk-1` (1 TB, thick) on `VM`, and
   /mnt/pve-backups is 74% (was 40% on 11-26) - check before the next backups.
 
+## homebrain VM 118 (built 2026-12-07; second brain app, app not installed yet)
+- VM 118 "homebrain" (tags homebrain;second-brain): Ubuntu 26.04.1 minimal, 2 vCPU host, 4 GB
+  (balloon 0), q35, onboot startup order=3. Disks on `VM`, both thin (refreservation=none):
+  scsi0 32 GB system; scsi1 64 GB data = ext4 label homebrain-data, mounted /srv/homebrain by UUID
+  (nofail,discard), owned by stonec - Postgres + photos go there so it can grow on its own.
+- Servers VLAN 10, **static** 10.10.11.118/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1,
+  search lan.stoneyshome.com; UDM static DNS homebrain.lan.stoneyshome.com. TZ America/New_York.
+- Docker 29.1 + Compose 2.40 (Ubuntu packages), qemu-guest-agent, unattended-upgrades. Users admin
+  (hub key, NOPASSWD sudo, password locked) + stonec (user key, sudo, docker, no password yet).
+  SSH password logins on, root key-only.
+- 118.fw: policy_in DROP; 22 from +trusted; icmp. API port: rule from 10.10.11.117 (auth/tunnel) and
+  10.10.11.102 (n8n) to be added once the app's port is known. Tested: SSH blocked from n8n.
+- 2026-12-07 (user OK): 118.fw + UDP 5353 from 10.10.1.0/24 and 10.10.10.0/23 (mDNS, incl. the UDM
+  relay 10.10.10.1) and TCP 8080 (app, container homebrain-api-1) from 10.10.1.0/24 (phones). Backup
+  /root/118.fw.bak-20261207211550. Verified compiled; 8080 + 22 still blocked from n8n. UDM mDNS was
+  already on (mode all, all networks) and Internal->Servers is allowed, so no UniFi change. Open:
+  nothing advertises mDNS yet (API is on a Docker bridge; needs host network or avahi on the VM);
+  API /health returns 503 (unhealthy); 8080 from auth/n8n not added.
+- Nightly PBS job (21:30) includes 118; monthly restore test adds it automatically (no rotation line).
+- Hub agent "homebrain" v0.1.31 + fallback_hub_urls. Joined by SSH from n8n (hub key is
+  /root/.ssh/ha_ssh there) with `csa-hub join-token --quiet`, through a temporary 22-from-n8n rule.
+- Install recipe (kept): /root/vm118-install on Proxmox (seed/user-data, vmlinuz/initrd from the ISO),
+  seed ISO local:iso/cidata-118.iso. Autoinstall with 2 disks: `storage.layout.match.size: smallest`
+  so it installs on the system disk. 118.fw must be written with cat/sed (write_file can't chmod in
+  /etc/pve). Install took 11 min.
+
 ## Private inventory (2026-11-27)
 - Personal details (people, device owners, IPs/MACs, addresses, secret-file locations) live ONLY in
   the root-only folder `/root/homelab-private/` on n8n, never in this repo:
@@ -797,6 +823,118 @@ Result 2026-12-06 (nothing installed):
   Access -> 4.3.26, Talk -> 5.4.11, InnerSpace -> 1.4.3; Protect 7.3.74 current.
   **UDM disk (8 TB, slot 1, single disk) "at risk": 113 bad sectors, 94% full - replace / add a 2nd.**
 - Dell R630: BIOS 2.19.0 (2023-12), iDRAC 2.86 (believed to be the final releases).
+
+## Reboot alerts (v0.1.32, 2026-12-06)
+- Hub watcher sends ONE Telegram "⚠️ <server> needs a reboot (updates installed)" when a server's
+  reboot_required has lasted 30 min (`alerts.reboot_after_min`, default 30, -1 = off), and a
+  "✅ Resolved" after the reboot. Quiet while the server is offline (rebooting); covers
+  ignore_servers (desktops) too. After a hub restart an open one is sent again once.
+- Agent: Proxmox running its pinned kernel (/etc/kernel/proxmox-boot-pin) does NOT report a reboot
+  when /run/reboot-required.pkgs lists only newer proxmox-kernel-* packages (the unused 7.0).
+- Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
+  both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
+
+## 2026-12-13: k3s on cpu-share crashes during the nightly backup -> backup throttled
+- Alert: akash-provider-watchdog.service failed 2026-12-12 21:56. Cause: k3s exited 21:55
+  (embedded etcd "apply request took too long" -> apiserver handler timeouts -> fatal), systemd
+  restarted it 21:57. The watchdog ran in between: its log query failed silently (counted as
+  "no orders"), then `kubectl delete` was refused -> exit 1.
+- Pattern: 19 k3s exits in 14 days, nearly all 21:40-22:35 = the 21:30 PBS backup window, on
+  nights with FULL reads (after VM/host restarts: Dec 7, 10, 12; full reads at 300-1100 MiB/s).
+  Normal incremental nights (dirty bitmaps, 70-160 MiB/s) had none. ~7.9k of 8.7k slow-etcd
+  warnings in 3 days fell 21:00-22:59.
+- Fixes:
+  1. Nightly job 77805c21: `bwlimit 204800` (200 MiB/s). Undo: `pvesh set ... --delete bwlimit`.
+  2. VM 110 Autopilot (stopped, unchanged; no dirty bitmap so 200 GB full read nightly)
+     removed from the job's vmid list. Its existing snapshots stay (prune keeps the newest).
+  3. pbs-offsite-sync waits up to 5 h (was 3 h) for the backup.
+  4. scripts/akash-provider-watchdog (on cpu-share in /usr/local/sbin): skips when /readyz
+     fails or the log can't be read; a failed restart is retried next run (exit 0).
+- Expected backup time: normal nights ~6 min (was ~11, half of it VM 110); after VM restarts
+  ~1-1.5 h; after a host restart 1.5-3.5 h (depends on whether sparse zeros count to bwlimit).
+
+## 2026-12-12: update round (16 servers, no restarts needed)
+- One server at a time: `apt-get update && full-upgrade -o Dpkg::Options::=--force-confold
+  && autoremove`, then service checks. No kernel updates anywhere, so no restarts.
+- Docker 29.10.2 on voice, solar, Vm-finance, n8n (containers restarted, all back; on n8n the
+  hub + cloudflared are systemd and stayed up). Vm-finance: Starhaul caddy/scheduler wait for
+  nakama health, back ~30 s later; its Csa-hub connector blipped once.
+- blog: docker-ce, docker-ce-cli, containerd.io, docker-compose-plugin, docker-buildx-plugin
+  are on `apt-mark hold` (reason not recorded) - left as is.
+- Pi: Chromium/Samba/ImageMagick updated (thermostat is a Python app, Chromium not running);
+  autoremove dropped the old 6.12.47 kernels.
+- Left over everywhere: Ubuntu *phased* updates (gnupg on 26.04 hosts, landscape-common,
+  tmux, libldap) - they install on their own as the rollout reaches 100%.
+- Proxmox and HA had nothing pending. homebrain now also runs a "pantry" app (3 containers).
+- Follow-up same day: phased updates forced in (`-o APT::Get::Always-Include-Phased-Updates=true
+  upgrade`) on all 10 servers that had them; blog Docker unheld -> 29.10.2 -> re-held (same 5
+  packages; containers kept running). No apt updates left anywhere.
+- UDM: only UniFi Protect had an update: 7.3.74 -> 7.4.114 via
+  `unifi POST /api/controllers/protect/update '{}'`. It shows state "failed"/offline with
+  installState "updating" for ~7 min (normal), then active. Both G5 cameras CONNECTED and
+  recording. UniFi OS 6.0.19, Network 11.1.61, switch, APs, USP-Plug all current. Camera
+  check: `unifi GET /proxy/protect/api/cameras`. Recording disk (md5) still "atrisk", 113 bad sectors.
+
+## 2026-12-12: RAM reallocation (running VMs 222 -> 182 GB on the 188 GB host)
+- Before: running VMs allocated ~222 GB (overcommitted); auth (117) at 3 GB was swapping.
+- Changed (qm set --memory, then qm reboot; one at a time, each verified):
+  117 auth 3 -> 16 GB (user's choice), 110 Autopilot 48 -> 4 GB (stopped), 103 HA 24 -> 8,
+  107 Recipes 16 -> 4, 115 app-store 16 -> 12, 114 blog 8 -> 4, 100 Solar-Calc 8 -> 4,
+  106 Jessy desktop 16 -> 8, 101 Anthony desktop 14.3 -> 8. Unchanged: 102 n8n 16, 113 voice 16
+  (local AI models), 104 CPU-Share 64 (Akash sells it), 111 finance, 112 fileserver, 116, 118.
+- Basis: sysstat used-excluding-cache peaks (only since 2026-12-04; app-store, blog, auth,
+  adguard, homebrain, HA have no sysstat) + Proxmox RRD (counts guest cache, overstates).
+- Host after: 106 GB used / 82 GB available (was 125 / 63). If Autopilot is started: ~186 GB
+  allocated. Watch: app-store builds, blog runner, desktops under heavy use.
+- Hub note: `reboot` is a deny word in run_shell scripts; use run_command ["qm","reboot",id].
+
+## 2026-12-12: backup disk cleanup (99% -> 87%, ~76% after GC)
+- Deleted the Nov 9 vzdump files in /mnt/pve-backups/dump (76 GB) and removed the disabled
+  old vzdump job backup-79526ae3-5f24 (23:30, storage `backups`). Only job left: 21:30 -> pbs-main.
+- PBS prune job main-retention: keep-daily 1 + keep-weekly 1 (keep-monthly 2 dropped, user's
+  choice). Ran it once: 116 -> 37 snapshots. Referenced data 561 -> 518 GB; GC frees it at the
+  first 13:00 run that is >24h05m after the chunks were last marked (so Dec 13).
+- Google Drive keeps the ORIGINAL retention (daily 1, weekly 1, monthly 2; user: plenty of
+  Drive space, only the local disk mattered). pbs-offsite-sync: step 2 is now `rclone copy`
+  (never deletes); new step 4 runs scripts/pbs-offsite-prune (installed in /usr/local/sbin):
+  PBS's own keep-daily/weekly/monthly selection (local time) per group on Drive, `rclone purge`
+  of the dropped snapshot folders, then deletes Drive chunks that no remaining Drive snapshot
+  references AND that are not in the local datastore. Safety: never drops a snapshot that is
+  still local or the newest of a group; aborts chunk deletion if an index can't be read or
+  >30% of chunks would go; step 4 runs only if step 3 found nothing missing; a failure
+  turns the run into a WARNING. `pbs-offsite-prune --dry-run` reports only.
+  First dry run (2026-12-12): 16 Dec 11 snapshots to drop, 0 chunks (pruned chunks still
+  local until PBS GC). Drive keeps Nov 30 / Dec 7 / Dec 12 per VM.
+  Old script versions: /usr/local/sbin/pbs-offsite-sync.bak-20261212 (sync with deletes).
+  The restore test still picks the newest snapshot on Drive.
+- /root/pbs-size-estimate.py (read-only): per-group "newest only" vs "all snapshots" size from
+  the index files. VM 112 (fileserver) is ~318 GB of the ~485 GB floor.
+- host/fileserver-share has had no new snapshot since 2026-11-27: check whether that job still runs.
+
+## 2026-12-11: agents v0.1.33, Pi reboot, HA updates
+- All 17 agents on v0.1.33 (`update_server all`). The HA add-on can't self-update
+  ("can't update itself") and predates update support: bump `CSA_VERSION` in
+  ha-addon/csa_agent/Dockerfile + `version` in config.yaml, push, `ha store reload`, then
+  install via HA `update.install` on `update.claude_server_agent_update` (0.1.33-1).
+- vm-health already present on every agent server (md5 db6a0506); not applicable to the HA add-on.
+- thermostat-pi rebooted: kernel 6.18.60 -> 6.18.65, thermostat service active.
+- HA: full backup dee402b2 (local + cloud, ~13 min incl. upload) first, then Z-Wave JS 1.13.0,
+  Claude Terminal Pro 2.5.14, Core 2026.12.0 -> 2026.12.2, ha-mcp 9.5.0 (Core restart).
+  All 7 heat pumps reporting afterwards. climate.air_conditioner (LG, smartthinq) was
+  already unavailable before the update.
+- UDM read (clients, reservations, port forwards, DHCP ranges, switch ports) for the
+  network doc; details are in the private doc, not here.
+
+## Update round 2026-12-09/10 + Proxmox reboot
+- All VMs full-upgrade, rebooted one at a time and verified (blog and app-store take 3-4 min to
+  come back; app-store's forgejo-runner restarts until Forgejo is up). adguard/n8n rebooted by the
+  Proxmox reboot instead of separately. thermostat-pi: 91 pkgs, own reboot still pending (new kernel).
+- Proxmox: 20+1 pkgs (libc6, dbus, samba, kernel 7.0.14-33 installed only). pve-safe-reboot
+  2026-12-10 19:05-19:13 (15 VMs stopped cleanly, blog slowest ~100 s, n8n last), host up ~19:15 on
+  the pinned 6.8.12-43; all 15 VMs autostarted; hub back without help.
+- After the reboot n8n's systemd-journal-flush timed out (all VMs booting at once): `journalctl
+  --flush` + reset-failed + start fixed it.
+- vm-health installed on adguard, app-store, auth, blog, homebrain (was missing).
 
 ## Update round 2026-12-06 (everything except Proxmox kernel 7.0)
 - VMs: full-upgrade on all; reboots one at a time, each verified: jessy-desktop + Ubuntu-Anthony
@@ -1088,7 +1226,7 @@ Only rules scoped to them by name or tag apply.
       remote access uses Homeway) and has an update: update or remove it.
       HA has 9 add-on updates waiting. Rotate the voice tunnel token.
 
-- [ ] **Self-hosted voice dictation - ON HOLD, own chat later** (user,
+- [x] **Self-hosted voice dictation - DONE (user, 2026-12-14; checked: speaches + ollama healthy, keyboard app in daily use)** (user,
       2026-11-14). VM 113 "voice" created (8 cores host CPU, 16 GB, 64 GB,
       10.10.11.113 reserved, voice.lan DNS), sitting in the Ubuntu installer.
       Full plan, keyboard research (Dictate top pick), learning + training
@@ -1155,7 +1293,7 @@ Only rules scoped to them by name or tag apply.
         with its own admin login if the SSO or n8n is down.
       - Public apps behind Cloudflare could use Cloudflare Access instead of,
         or in addition to, the internal SSO.
-- [ ] **Agent: keep a finished result across a hub reconnect.** Cloudflare
+- [x] **Agent: keep a finished result across a hub reconnect.** (done in v0.1.30: agent outbox, results kept 15 min and re-sent) Cloudflare
       resets the agents' connections now and then (all agents at once, 1-2 s);
       a command finishing in that window loses its result ("agent disconnected
       while running the command"). Buffer the result and resend it after
@@ -1165,9 +1303,10 @@ Only rules scoped to them by name or tag apply.
       first PBS off-site copy is verified, also disable the old 23:30 vzdump job
       (backup-79526ae3-5f24, now only VM 100) and remove both when sure.
 
-- [ ] **Persist pending approvals.** They're held in memory, so a hub restart
-      loses them; this happened with the timezone approvals.
-- [ ] **`timedatectl show …`** should be a built-in read. Today only bare
+- [x] **Persist pending approvals.** Done 2026-12-14: approvals.json next to state.json,
+      saved on every change, loaded at start; a running action at restart -> "result lost".
+- [x] **`timedatectl show …`** is a built-in read (2026-12-14): status/show/timesync-status/
+      show-timesync/list-timezones with any options; set-* still need approval. Was: Today only bare
       `timedatectl status|show` is allowed, with no extra arguments.
 - [x] **Backup failure alerts (done 2026-11-08/09):** n8n workflow "Backup Alerts (n8n)"
       (id Uv9JSW26gTbNid2Z), webhook /webhook/backup-report guarded by header
@@ -1205,7 +1344,7 @@ Only rules scoped to them by name or tag apply.
       the old HA Pi cleared. The vm-fiance exited containers are leftovers from
       two failed `npm run build` image builds (no data); kept at the user's wish.
       The user deletes test VM 9103 in the UI.
-- [ ] **unifi helper:** reuse the login session (the UDM rate-limits logins).
+- [x] **unifi helper:** reuse the login session (done: commit 521f676, cookies in /root/.cache/unifi).
 - [ ] *(old)* **Backup failure alerts to n8n** (the user asked for this later). The
       idea: an n8n workflow with a Webhook trigger, IF failure, then notify
       the user (HA push, Gmail or similar; ask which), optionally logging

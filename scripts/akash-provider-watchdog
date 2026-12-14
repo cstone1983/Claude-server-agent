@@ -1,0 +1,49 @@
+#!/bin/bash
+# akash-provider-watchdog: restarts akash-provider-0 when its chain event stream has gone silent.
+# Background: on 2026-11-08 the provider's event subscription (via rpc.akt.dev) dropped without any
+# error; it kept answering /status (so it looked online) but saw no orders for 5 days.
+# Healthy = at least one "order detected" log line in the last $WINDOW. Runs from a systemd timer.
+# Env overrides for testing: WINDOW, GRACE, COOLDOWN, DRYRUN=1 (decide and log, but do not restart).
+#
+# 2026-12-13: k3s itself sometimes restarts (etcd too slow during the nightly Proxmox backup).
+# Then the API is slow or down: a failed log query used to count as "no orders" and the restart
+# then failed -> false alert. Now: skip when the API is not ready or the log can't be read, and
+# a failed restart is retried on the next run (the cooldown starts only after a real restart).
+set -u
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+NS=akash-services; POD=akash-provider-0
+WINDOW=${WINDOW:-45m}            # no new orders for this long => stream considered dead
+GRACE=${GRACE:-2700}             # seconds after pod start before judging (45 min)
+COOLDOWN=${COOLDOWN:-3600}       # at most one restart per hour
+DRYRUN=${DRYRUN:-0}
+STATE=/var/lib/akash-provider-watchdog/last-restart
+log() { logger -t akash-watchdog -- "$*"; echo "$*"; }
+k() { kubectl --request-timeout=20s "$@"; }
+
+k get --raw /readyz >/dev/null 2>&1 || { log "Kubernetes API not ready (k3s restarting?); skipping"; exit 0; }
+ready=$(k -n $NS get pod $POD -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null) || { log "cannot query $POD; skipping"; exit 0; }
+[ "$ready" = "true" ] || { log "$POD not ready; skipping"; exit 0; }
+start=$(k -n $NS get pod $POD -o jsonpath='{.status.startTime}' 2>/dev/null) || { log "cannot query $POD start time; skipping"; exit 0; }
+age=$(( $(date +%s) - $(date -d "$start" +%s) ))
+[ "$age" -ge "$GRACE" ] || exit 0
+
+logs=$(k -n $NS logs $POD -c provider --since="$WINDOW" 2>/dev/null) || { log "cannot read $POD logs (API slow?); skipping"; exit 0; }
+n=$(printf '%s\n' "$logs" | grep -c 'order detected' || true)
+[ "${n:-0}" -gt 0 ] && exit 0
+
+last=$(cat $STATE 2>/dev/null || echo 0)
+if [ $(( $(date +%s) - last )) -lt "$COOLDOWN" ]; then
+  log "no new orders in $WINDOW, but $POD was restarted less than ${COOLDOWN}s ago; waiting"
+  exit 0
+fi
+if [ "$DRYRUN" = "1" ]; then
+  log "DRY RUN: no new orders in $WINDOW (pod age ${age}s); WOULD restart $POD"
+  exit 0
+fi
+log "no new orders in $WINDOW (pod age ${age}s): restarting $POD to re-establish its chain event stream"
+if k -n $NS delete pod $POD --wait=false; then
+  mkdir -p "$(dirname $STATE)"; date +%s > $STATE
+else
+  log "restart of $POD failed (Kubernetes API unreachable?); will retry on the next run"
+fi
+exit 0

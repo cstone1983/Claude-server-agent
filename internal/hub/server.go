@@ -61,6 +61,7 @@ func New(cfg *Config) (*Hub, error) {
 		metrics:  &metricsStore{m: map[string]*serverMetrics{}},
 		sess:     &sessions{store: st, ttl: time.Duration(cfg.DashboardSessionHours) * time.Hour},
 	}
+	h.loadApprovals()
 	rep, err := newReplica(h, cfg.Replica)
 	if err != nil {
 		return nil, err

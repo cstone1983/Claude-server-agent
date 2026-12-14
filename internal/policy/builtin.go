@@ -13,7 +13,10 @@ var builtinRead = []Rule{
 	{ID: "builtin:hostname", Argv: []string{"hostname"}},
 	{ID: "builtin:hostnamectl", Argv: []string{"hostnamectl", "status|--static"}},
 	{ID: "builtin:hostnamectl0", Argv: []string{"hostnamectl"}},
-	{ID: "builtin:timedatectl", Argv: []string{"timedatectl", "status|show|timesync-status"}},
+	// Read-only verbs with any options, e.g. `timedatectl show -p Timezone --value`.
+	// The set-* verbs (set-time, set-timezone, set-ntp, set-local-rtc) are not here.
+	{ID: "builtin:timedatectl", Argv: []string{"timedatectl", "status|show|timesync-status|show-timesync|list-timezones", "**"}},
+	{ID: "builtin:timedatectl-np", Argv: []string{"timedatectl", "--no-pager", "status|show|timesync-status|show-timesync|list-timezones", "**"}},
 	{ID: "builtin:timedatectl0", Argv: []string{"timedatectl"}},
 	{ID: "builtin:whoami", Argv: []string{"whoami"}},
 	{ID: "builtin:id", Argv: []string{"id", "**"}},

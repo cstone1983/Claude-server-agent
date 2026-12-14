@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""pbs-offsite-prune: apply the off-site retention to the Google Drive copy of the PBS
+datastore (gcrypt:_pbs-datastore), which pbs-offsite-sync only ever adds to.
+
+Retention on Drive (the original plan): keep-daily 1, keep-weekly 1, keep-monthly 2 per
+backup group, with Proxmox Backup Server's own selection rules (newest first, local time).
+The local PBS keeps less (daily + weekly), so Drive holds a superset.
+
+Then a chunk clean-up ("garbage collection") on Drive: delete a chunk only if
+  - no snapshot left on Drive references it (index files read from local PBS or Drive), and
+  - the chunk is not in the local datastore either.
+Safety: never removes a snapshot that still exists locally or the newest one of a group;
+stops without deleting chunks if any index cannot be read, or if more than MAX_CHUNK_SHARE
+of Drive's chunks would go.
+
+Usage: pbs-offsite-prune [--dry-run]       (dry run: report only, change nothing)
+Called by pbs-offsite-sync after its upload and completeness check.
+"""
+import functools, os, sys, subprocess, tempfile, datetime, collections
+
+SRC = "/mnt/pve-backups/pbs"
+DST = "gcrypt:_pbs-datastore"
+KEEP = (("daily", 1, "%Y/%m/%d"), ("weekly", 1, "%G/%V"), ("monthly", 2, "%Y/%m"))
+MAX_CHUNK_SHARE = 0.30
+RCLONE_OPTS = ["--retries", "5", "--low-level-retries", "20", "--tpslimit", "8"]
+os.environ.setdefault("RCLONE_CONFIG", "/root/.config/rclone/rclone.conf")
+DRY = "--dry-run" in sys.argv
+
+def rclone(*args, capture=True, ok_missing=False):
+    r = subprocess.run(["rclone", *args, *RCLONE_OPTS], capture_output=capture, text=True)
+    if r.returncode != 0 and ok_missing and "directory not found" in r.stderr:
+        return ""
+    if r.returncode != 0:
+        sys.exit(f"rclone {' '.join(args[:2])} failed: {r.stderr.strip()[-500:]}")
+    return r.stdout
+
+def snap_time(name):  # 2026-12-12T02:30:05Z -> local time
+    return datetime.datetime.strptime(name, "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=datetime.timezone.utc).astimezone()
+
+def select_keep(snaps):
+    """PBS prune selection (keep-daily/weekly/monthly) for one group; returns the set to keep."""
+    snaps = sorted(snaps, reverse=True)  # newest first
+    mark = {}
+    for _, count, fmt in KEEP:
+        already = {snap_time(s).strftime(fmt) for s in snaps if mark.get(s) == "keep"}
+        seen = set()
+        for s in snaps:
+            if s in mark:
+                continue
+            key = snap_time(s).strftime(fmt)
+            if key in already:
+                continue
+            if key not in seen:
+                if len(seen) >= count:
+                    break
+                seen.add(key); mark[s] = "keep"
+            else:
+                mark[s] = "remove"
+    return {s for s in snaps if mark.get(s) == "keep"}
+
+def digests(path):
+    with open(path, "rb") as f:
+        f.seek(4096); data = f.read()
+    step, off = (32, 0) if path.endswith(".fidx") else (40, 8)
+    if len(data) % step:
+        raise ValueError(f"bad index size: {path}")
+    return {data[i + off:i + off + 32].hex() for i in range(0, len(data), step)}
+
+print = functools.partial(print, flush=True)
+
+def main():
+    # 1. snapshot folders on Drive: <type>/<id>/<time>/
+    groups = collections.defaultdict(list)
+    for btype in ("vm", "ct", "host"):  # list only the snapshot folders, never .chunks
+        for line in rclone("lsf", "-R", "--dirs-only", "--max-depth", "2", f"{DST}/{btype}", ok_missing=True).split():
+            parts = line.strip("/").split("/")
+            if len(parts) == 2 and parts[1][:2] == "20":
+                groups[f"{btype}/{parts[0]}"].append(parts[1])
+    remove = []
+    for g, snaps in sorted(groups.items()):
+        keep = select_keep(snaps) | {max(snaps)}
+        keep |= {s for s in snaps if os.path.isdir(f"{SRC}/{g}/{s}")}  # never drop what is local
+        for s in sorted(set(snaps) - keep):
+            remove.append(f"{g}/{s}")
+        print(f"{g}: keep {', '.join(sorted(keep))}" + (f"; remove {', '.join(sorted(set(snaps) - keep))}" if set(snaps) - keep else ""))
+    print(f"snapshots to remove on Drive: {len(remove)}")
+    if not DRY:
+        for path in remove:
+            rclone("purge", f"{DST}/{path}")
+
+    # 2. chunks referenced by every snapshot that stays on Drive
+    remaining = [(g, s) for g, ss in groups.items() for s in ss if f"{g}/{s}" not in remove]
+    referenced, tmp = set(), tempfile.mkdtemp(prefix="offsite-prune.")
+    try:
+        for g, s in remaining:
+            local = f"{SRC}/{g}/{s}"
+            d = local if os.path.isdir(local) else f"{tmp}/{g}/{s}"
+            if d != local:
+                rclone("copy", f"{DST}/{g}/{s}", d, "--include", "*.fidx", "--include", "*.didx")
+            files = [f for f in os.listdir(d) if f.endswith((".fidx", ".didx"))] if os.path.isdir(d) else []
+            if not files:
+                sys.exit(f"no index files for {g}/{s}: not deleting any chunks")
+            for f in files:
+                referenced |= digests(f"{d}/{f}")
+    finally:
+        subprocess.run(["rm", "-rf", tmp])
+    drive = {p.rsplit("/", 1)[-1]: p for p in rclone("lsf", "-R", "--files-only", "--fast-list", f"{DST}/.chunks").split()}
+    local = set()
+    for sub in os.listdir(f"{SRC}/.chunks"):
+        local.update(os.listdir(f"{SRC}/.chunks/{sub}"))
+    unused = [p for name, p in drive.items() if name not in referenced and name not in local]
+    print(f"chunks on Drive: {len(drive)}, referenced: {len(referenced)}, unused to delete: {len(unused)}")
+    if drive and len(unused) > MAX_CHUNK_SHARE * len(drive):
+        sys.exit(f"would delete {len(unused)} of {len(drive)} chunks (> {MAX_CHUNK_SHARE:.0%}): stopping, nothing deleted")
+    if unused and not DRY:
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write("\n".join(unused) + "\n"); lst = f.name
+        try:
+            rclone("delete", f"{DST}/.chunks", "--files-from", lst, "--no-traverse")
+        finally:
+            os.unlink(lst)
+    print("dry run: nothing changed" if DRY else "done")
+
+if __name__ == "__main__":
+    main()
