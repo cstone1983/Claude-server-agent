@@ -834,6 +834,24 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-14: v0.1.34, sysstat everywhere, UniFi names, doc, firewall review
+- v0.1.34 (PR #44): hub keeps approvals across restarts (/var/lib/csa-hub/approvals.json, 0600,
+  owner csa-hub; verified it is written); timedatectl read-only verbs with options are built-in
+  reads (verified: `timedatectl show -p Timezone --value` runs as read). All 17 agents, the hub
+  (n8n) and the standby hub (Vm-finance) on v0.1.34; HA add-on 0.1.34-1.
+- sysstat installed + enabled on Proxmox, adguard, app-store, auth, blog, homebrain, thermostat-pi
+  (others already had it); HISTORY=28 days everywhere. HA (HAOS) has none.
+- UniFi client names: 10.10.11.117 "auth (VM 117)", 10.10.11.118 "homebrain (VM 118)".
+- Google Doc: UDM read (clients/reservations section, DHCP ranges, port forwards, switch ports).
+- Firewall review (no changes yet, waiting for the user): default between custom zones is BLOCK;
+  the 8 OBSERVE rules are the only thing allowing Cameras->Internal/Servers/External,
+  IoT->Internal/Servers, Servers->Internal; IoT->Gateway and Servers->Gateway OBSERVE rules are
+  no-ops (default allow). No UDM flow logs exist. Proposed: block cameras (3), then IoT->Internal,
+  IoT->Servers, Servers->Internal + allow auth->laptop:11434 (Homepage Ollama widget); delete the
+  2 gateway OBSERVE rules, 8 disabled legacy rules and 2 stale "to Internal" HA rules; remove the
+  RDP (3389) and Minecraft port forwards. One n8n workflow still calls 10.10.1.116:8123 (old HA).
+- Voice dictation: done (user). speaches + ollama healthy, keyboard app in use (vk endpoints).
+
 ## 2026-12-13: k3s on cpu-share crashes during the nightly backup -> backup throttled
 - Alert: akash-provider-watchdog.service failed 2026-12-12 21:56. Cause: k3s exited 21:55
   (embedded etcd "apply request took too long" -> apiserver handler timeouts -> fatal), systemd
@@ -1448,7 +1466,9 @@ Only rules scoped to them by name or tag apply.
       kernel 7.0 is incompatible with this Haswell-EP R630, not a hardware
       fault. Stay on 6.8; next try 6.17.13 (a one-time GRUB boot), then pin
       it if it works.
-- [ ] **Move the pinned kernel 6.8 to 6.17** (6.8 is the PVE 8 kernel).
+- [ ] **Proxmox kernel:** runs pinned 6.8.12-43 (7.0 resets the R630, see above; no 6.17 build is
+      offered for PVE 9). Revisit when a newer 7.x or a BIOS fix is out. Old packages that could be
+      removed: 6.8.12-4, 7.0.14-28/29/30 (keep 6.8.12-43 and the newest 7.0 for a retry).
 - [ ] **Power supply 2:** the SEL shows input-power losses in Mar/Apr 2025. Check that both PSUs are plugged into separate live circuits and that redundancy shows OK.
 - [x] **Hands-off mode** (v0.1.25, PR #35, 2026-11-08): the approvals page can
       auto-approve actions for 30 min-12 h on all servers or one server.
