@@ -67,6 +67,7 @@ func (h *Hub) allowFromHistory(id, scope, via string) (string, error) {
 		ap.RuleID = ruleID
 	}
 	h.appr.mu.Unlock()
+	h.saveApprovals()
 	h.audit.Write(audit.Entry{Event: "rule_from_history", Server: snap.Server, Tool: snap.Tool, Summary: snap.Summary, ApprovalID: id,
 		Detail: map[string]string{"rule_id": ruleID, "scope": s, "via": via}})
 	return s, nil
@@ -97,6 +98,7 @@ func (h *Hub) revokeRule(ruleID, via string) (string, bool) {
 		}
 	}
 	h.appr.mu.Unlock()
+	h.saveApprovals()
 	h.audit.Write(audit.Entry{Event: "rule_deleted", Detail: map[string]string{"id": ruleID, "via": via}})
 	go h.pushRulesAll()
 	return scope, true

@@ -1226,7 +1226,7 @@ Only rules scoped to them by name or tag apply.
       remote access uses Homeway) and has an update: update or remove it.
       HA has 9 add-on updates waiting. Rotate the voice tunnel token.
 
-- [ ] **Self-hosted voice dictation - ON HOLD, own chat later** (user,
+- [x] **Self-hosted voice dictation - DONE (user, 2026-12-14; checked: speaches + ollama healthy, keyboard app in daily use)** (user,
       2026-11-14). VM 113 "voice" created (8 cores host CPU, 16 GB, 64 GB,
       10.10.11.113 reserved, voice.lan DNS), sitting in the Ubuntu installer.
       Full plan, keyboard research (Dictate top pick), learning + training
@@ -1293,7 +1293,7 @@ Only rules scoped to them by name or tag apply.
         with its own admin login if the SSO or n8n is down.
       - Public apps behind Cloudflare could use Cloudflare Access instead of,
         or in addition to, the internal SSO.
-- [ ] **Agent: keep a finished result across a hub reconnect.** Cloudflare
+- [x] **Agent: keep a finished result across a hub reconnect.** (done in v0.1.30: agent outbox, results kept 15 min and re-sent) Cloudflare
       resets the agents' connections now and then (all agents at once, 1-2 s);
       a command finishing in that window loses its result ("agent disconnected
       while running the command"). Buffer the result and resend it after
@@ -1303,9 +1303,10 @@ Only rules scoped to them by name or tag apply.
       first PBS off-site copy is verified, also disable the old 23:30 vzdump job
       (backup-79526ae3-5f24, now only VM 100) and remove both when sure.
 
-- [ ] **Persist pending approvals.** They're held in memory, so a hub restart
-      loses them; this happened with the timezone approvals.
-- [ ] **`timedatectl show …`** should be a built-in read. Today only bare
+- [x] **Persist pending approvals.** Done 2026-12-14: approvals.json next to state.json,
+      saved on every change, loaded at start; a running action at restart -> "result lost".
+- [x] **`timedatectl show …`** is a built-in read (2026-12-14): status/show/timesync-status/
+      show-timesync/list-timezones with any options; set-* still need approval. Was: Today only bare
       `timedatectl status|show` is allowed, with no extra arguments.
 - [x] **Backup failure alerts (done 2026-11-08/09):** n8n workflow "Backup Alerts (n8n)"
       (id Uv9JSW26gTbNid2Z), webhook /webhook/backup-report guarded by header
@@ -1343,7 +1344,7 @@ Only rules scoped to them by name or tag apply.
       the old HA Pi cleared. The vm-fiance exited containers are leftovers from
       two failed `npm run build` image builds (no data); kept at the user's wish.
       The user deletes test VM 9103 in the UI.
-- [ ] **unifi helper:** reuse the login session (the UDM rate-limits logins).
+- [x] **unifi helper:** reuse the login session (done: commit 521f676, cookies in /root/.cache/unifi).
 - [ ] *(old)* **Backup failure alerts to n8n** (the user asked for this later). The
       idea: an n8n workflow with a Webhook trigger, IF failure, then notify
       the user (HA push, Gmail or similar; ask which), optionally logging

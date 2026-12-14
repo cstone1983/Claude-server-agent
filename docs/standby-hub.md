@@ -16,8 +16,11 @@ through a second hub on another server, and everything moves back by itself afte
   refreshed tokens, new rules, enrolled servers, dashboard devices, hands-off on/off, whichever
   changed last), then drops its agent connections (they reconnect and get forwarded to the primary)
   and forwards again.
-- Not carried over: approvals that were pending in memory at the moment of a switch (ask again), and
-  deletions made on the standby during an outage (a rule deleted there comes back; delete it again).
+- Not carried over: approvals pending on one hub at the moment of a switch (each hub keeps its own
+  `approvals.json`; ask again on the other), and deletions made on the standby during an outage (a
+  rule deleted there comes back; delete it again). A restart of the *same* hub keeps its approvals
+  (since v0.1.34): pending links stay valid, and an approved action that was running when the hub
+  stopped is reported as "result lost", never run twice.
 - **Agents**: `fallback_hub_urls` in `/etc/csa/agent.yaml` lists more addresses to try, in order,
   when `hub_url` fails (e.g. Cloudflare or the internet is down). On a fallback, an agent checks
   `hub_url` every 5 minutes and moves back.
