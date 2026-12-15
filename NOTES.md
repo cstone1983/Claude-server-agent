@@ -834,6 +834,19 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-15: update round (all servers, no restarts)
+- Allowed form used (no approvals): `apt-get upgrade -y -q -o Dpkg::Options::=--force-confdef
+  -o Dpkg::Options::=--force-confold` (builtin allowed); Proxmox (careful mode) via dist-upgrade job.
+- sudo security update everywhere. On the 26.04 hosts the sudo alternative was "broken" and got
+  re-linked to sudo-rs (/usr/lib/cargo/bin/sudo, 0.2.13); verified root sudo and stonec rules on
+  all hosts afterwards. Also binutils, rust-coreutils, pango, libarchive.
+- Service restarts: AI-recipes nginx 1.24.0-2ubuntu7.23 (site 200), Fileshare Samba 4.19.5
+  ...9.10 (smbd/nmbd/wsdd up, Nextcloud 200), Pi NetworkManager (wlan0 back, MQTT reconnected).
+- Proxmox: pve-network, widget toolkit, libs + proxmox-kernel 7.0.14-34 installed only; still
+  running and pinned 6.8.12-43; web UI 200; 15 VMs running. Old kernels to prune when convenient:
+  6.8.12-4, 7.0.14-28/29/30/32.
+- HA: nothing pending. Nothing left pending anywhere; no restart flags.
+
 ## 2026-12-14: v0.1.34, sysstat everywhere, UniFi names, doc, firewall review
 - v0.1.34 (PR #44): hub keeps approvals across restarts (/var/lib/csa-hub/approvals.json, 0600,
   owner csa-hub; verified it is written); timedatectl read-only verbs with options are built-in
