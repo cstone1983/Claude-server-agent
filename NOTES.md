@@ -834,6 +834,27 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-16: firewall enforced (observe rules -> blocks), port forwards trimmed
+- Backup first: /root/homelab-private/unifi-backup/{firewall-policies,portforward}-20261215-2010.json
+  on n8n (root-only). Baseline: HA 82 unavailable entities.
+- OBSERVE rules converted in place (PUT full object: action BLOCK, logging on,
+  create_allow_respond false; they block NEW connections only): Cameras->Internal/Servers/External,
+  IoT->Internal, IoT->Servers, Servers->Internal. Renamed "Block <src> to <dst>".
+- GOTCHA: PUT ignores `index`; order within a zone pair needs
+  `unifi PUT v2:firewall-policies/batch-reorder '{"source_zone_id","destination_zone_id",
+  "before_predefined_ids":[ids in order],"after_predefined_ids":[]}'`. "IoT to AdGuard DNS" briefly
+  (~2 min) sat below "Block IoT to Servers" until reordered. Changes take ~1 min to apply.
+- Address group "OBJ HA n8n Solar" -> "OBJ HA n8n Solar auth": + 10.10.11.117 (Homepage Ollama
+  widget). It still lists the old Main IPs .1.116/.1.86/.1.156 (harmless, could be trimmed); so do
+  "OBJ HA", "OBJ n8n", "OBJ Solar-Calc", "OBJ HA n8n".
+- Deleted 13 rules: OBSERVE IoT->Gateway and Servers->Gateway (no-ops: default allow),
+  8 disabled "Allow Established and Related"/"Allow LAN to All", and Thermostat/Shelly/Sonos
+  "to HA" rules aimed at Internal (HA's old Main address). 38 custom rules left.
+- Port forwards removed: rdc (3389 -> laptop), Minecraft (25565 -> VM 101). Only Akash (6) left.
+- Verified: cameras connected + recording; Pi MQTT to HA up, DNS via AdGuard; HA still 82
+  unavailable (none new); auth/n8n/HA reach laptop Ollama; voice -> Main now blocked.
+- n8n workflow "Homelab Agent" (xaO3RKeG6hCN0Id0, inactive) still points at 10.10.1.116:8123.
+
 ## 2026-12-15: update round (all servers, no restarts)
 - Allowed form used (no approvals): `apt-get upgrade -y -q -o Dpkg::Options::=--force-confdef
   -o Dpkg::Options::=--force-confold` (builtin allowed); Proxmox (careful mode) via dist-upgrade job.
@@ -1294,7 +1315,7 @@ Only rules scoped to them by name or tag apply.
       desktops. CPU-Share already has one (104.fw).
       Found while verifying: proxmox.lan without :8006 (443 REDIRECT) did
       not work from VMs on the host; changed to an explicit DNAT, works now.
-- [ ] **Network overhaul: enforce the blocks** after reviewing the observe
+- [x] **Network overhaul: enforce the blocks** (done 2026-12-16, see that section) after reviewing the observe
       logs (IoT, Cameras, Servers, DMZ); keep allow rules above the blocks
       (the "HA to TVs on Main" rule was added after the observe rule). Then
       remove the old IPs from the OBJ groups. All VMs moved 2026-11-11.
