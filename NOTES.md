@@ -845,15 +845,19 @@ Result 2026-12-06 (nothing installed):
   "before_predefined_ids":[ids in order],"after_predefined_ids":[]}'`. "IoT to AdGuard DNS" briefly
   (~2 min) sat below "Block IoT to Servers" until reordered. Changes take ~1 min to apply.
 - Address group "OBJ HA n8n Solar" -> "OBJ HA n8n Solar auth": + 10.10.11.117 (Homepage Ollama
-  widget). It still lists the old Main IPs .1.116/.1.86/.1.156 (harmless, could be trimmed); so do
-  "OBJ HA", "OBJ n8n", "OBJ Solar-Calc", "OBJ HA n8n".
+  widget). Old Main IPs (.1.116 HA, .1.86 n8n, .1.156 Solar) removed from all five OBJ groups the
+  same day; verified MQTT, Ollama and n8n->UDM still work.
 - Deleted 13 rules: OBSERVE IoT->Gateway and Servers->Gateway (no-ops: default allow),
   8 disabled "Allow Established and Related"/"Allow LAN to All", and Thermostat/Shelly/Sonos
   "to HA" rules aimed at Internal (HA's old Main address). 38 custom rules left.
 - Port forwards removed: rdc (3389 -> laptop), Minecraft (25565 -> VM 101). Only Akash (6) left.
 - Verified: cameras connected + recording; Pi MQTT to HA up, DNS via AdGuard; HA still 82
   unavailable (none new); auth/n8n/HA reach laptop Ollama; voice -> Main now blocked.
-- n8n workflow "Homelab Agent" (xaO3RKeG6hCN0Id0, inactive) still points at 10.10.1.116:8123.
+- n8n workflow "Homelab Agent" (xaO3RKeG6hCN0Id0, archived + inactive): HA address fixed to
+  10.10.11.103:8123 (HTTP node + agent prompt) via `n8n export:workflow --id` / sed /
+  `n8n import:workflow` inside the container (the MCP can't edit archived workflows); still archived.
+  No workflow references 10.10.1.116/.86/.156 any more.
+- HA: cover.garage_garage_door_north_garage_door often shows "open" - known bad sensor (user), ignore.
 
 ## 2026-12-15: update round (all servers, no restarts)
 - Allowed form used (no approvals): `apt-get upgrade -y -q -o Dpkg::Options::=--force-confdef
