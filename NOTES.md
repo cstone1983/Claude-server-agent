@@ -839,9 +839,10 @@ Result 2026-12-06 (nothing installed):
   q35, onboot startup order=4. Disks on `VM`, thin: scsi0 32 GB system; scsi1 40 GB data = ext4 label
   genealogy-data at /srv/genealogy (UUID in fstab, nofail,discard), owned by stonec. Data disk is a
   different size from the system disk on purpose (autoinstall `match: size: smallest`).
-- Servers VLAN 10, static 10.10.11.119/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1 (AdGuard
-  doesn't answer the Servers VLAN - 116.fw has no rule for 10.10.10.0/23 - so lookups fall back to
-  the UDM; same on homebrain). UDM static DNS genealogy.lan.stoneyshome.com; UniFi name
+- Servers VLAN 10, static 10.10.11.119/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1.
+  2026-12-17 (user OK): 116.fw now allows DNS (udp+tcp 53) from 10.10.10.0/23 (backup
+  /root/116.fw.bak-20261216212212). Verified from n8n (public, .lan and a blocked ad domain);
+  restarted systemd-resolved on genealogy + homebrain so they use AdGuard first again. UDM static DNS genealogy.lan.stoneyshome.com; UniFi name
   "genealogy (VM 119)".
 - Docker 29.1 + Compose (Ubuntu packages), qemu-guest-agent, unattended-upgrades, sysstat (28 days),
   vm-health. Users admin (hub key, NOPASSWD sudo, password locked) + stonec (key, sudo, docker, no
