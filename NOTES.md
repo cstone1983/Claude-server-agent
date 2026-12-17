@@ -834,6 +834,24 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## genealogy VM 119 (built 2026-12-16; database VM, DB/app chosen in another chat)
+- VM 119 "genealogy" (tags genealogy;database): Ubuntu 26.04.1 minimal, 2 vCPU host, 2 GB (balloon 0),
+  q35, onboot startup order=4. Disks on `VM`, thin: scsi0 32 GB system; scsi1 40 GB data = ext4 label
+  genealogy-data at /srv/genealogy (UUID in fstab, nofail,discard), owned by stonec. Data disk is a
+  different size from the system disk on purpose (autoinstall `match: size: smallest`).
+- Servers VLAN 10, static 10.10.11.119/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1 (AdGuard
+  doesn't answer the Servers VLAN - 116.fw has no rule for 10.10.10.0/23 - so lookups fall back to
+  the UDM; same on homebrain). UDM static DNS genealogy.lan.stoneyshome.com; UniFi name
+  "genealogy (VM 119)".
+- Docker 29.1 + Compose (Ubuntu packages), qemu-guest-agent, unattended-upgrades, sysstat (28 days),
+  vm-health. Users admin (hub key, NOPASSWD sudo, password locked) + stonec (key, sudo, docker, no
+  password yet). SSH password logins on, root key-only.
+- 119.fw: policy_in DROP; 22 from +trusted; icmp. Open the DB/app port per source once known.
+- Nightly PBS job includes 119. Hub agent "genealogy" v0.1.34 + fallback_hub_urls, joined from n8n
+  (ha_ssh key, `csa-hub join-token --tags genealogy,database`) through a temporary 22-from-n8n rule
+  (removed). Install recipe: /root/vm119-install (seed; vmlinuz/initrd linked from vm118-install),
+  local:iso/cidata-119.iso. Install took ~13 min.
+
 ## 2026-12-16: firewall enforced (observe rules -> blocks), port forwards trimmed
 - Backup first: /root/homelab-private/unifi-backup/{firewall-policies,portforward}-20261215-2010.json
   on n8n (root-only). Baseline: HA 82 unavailable entities.
