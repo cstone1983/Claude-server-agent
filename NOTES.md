@@ -834,6 +834,30 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-22: full update round with restarts (everything; Proxmox host not restarted)
+- 15 Ubuntu VMs: full-upgrade + `qm reboot` one at a time, each verified (kernel, services, apps).
+  24.04 VMs now 6.8.0-163, 26.04 VMs 7.0.0-56. cpu-share: k3s + all Akash pods back. Pi: 23 pkgs,
+  no restart needed. Agents all v0.1.34. Restart of n8n = brief hub "Bad Gateway" (standby), normal.
+- HA: backup first; Core 2026.12.3; Matter 9.4.0, OpenCode 3.6.0, Claude Terminal Pro 2.5.16,
+  Cloudflared add-on 7.1.0 (still stopped); Mushroom 5.5.0. Unavailable entities 82 -> 79.
+- UniFi: Protect 7.4.119, Talk 5.4.14, all 4 U6 APs 6.7.63 (one at a time; each ~5-10 min in
+  state 4 "upgrading" before it restarts). UDM disk: 114 bad sectors (was 113) - still at risk.
+- Apps: Nextcloud 35.0.4 (DB dump /root/nextcloud-db-*.sql.gz; schema check flags a harmless extra
+  index on oc_sharing_share_recipients), AdGuard 1.0.3 (binary /opt/AdGuardHome, not on PATH),
+  Ollama 0.40.25 on n8n (standalone `docker run`, recreated with the same flags) and voice,
+  Homepage 2.11.0, Homarr 2.17.1, cloudflared 2026.12.2 (auth, app-store), Starhaul Caddy 2.11.9,
+  Traefik v3.8.3 (n8n: now pinned, was `latest`; auth), Authentik 2026.11.1 + both outposts
+  (dump /opt/dashboard/backups/authentik-pre-2026.11-*.dump; refresh tokens now hashed, so OIDC
+  apps may ask for one new login).
+- Proxmox: 26 pkgs (PBS, qemu-server, lxc-pve, samba libs...), still pinned 6.8.12-43. A host
+  restart would load nothing new (no new 6.8 kernel / qemu), so it was not done.
+- Held on purpose: n8n 2.39.8 -> 3.x (major, own project) and k3s 1.35 -> 1.37 (Akash).
+- **Gotchas:** Starhaul runs `docker compose -f docker-compose.yml -f compose.tunnel.yml`; a plain
+  `docker compose up` drops the tunnel override (Caddy loses :8081 and grabs public 80/443) -
+  ~3 min outage tonight. Always reuse the container's `com.docker.compose.project.config_files`
+  label. n8n's compose still has `image: docker.n8n.io/n8nio/n8n` unpinned: never run a bare
+  `docker compose pull` there (would jump to n8n 3).
+
 ## genealogy VM 119 (built 2026-12-16; database VM, DB/app chosen in another chat)
 - VM 119 "genealogy" (tags genealogy;database): Ubuntu 26.04.1 minimal, 2 vCPU host, 2 GB (balloon 0),
   q35, onboot startup order=4. Disks on `VM`, thin: scsi0 32 GB system; scsi1 40 GB data = ext4 label
