@@ -834,6 +834,20 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-24: automatic updates + weekly update report (improvement plan, section 1)
+- unattended-upgrades (security only, no automatic restarts) now on ALL Ubuntu VMs + the Pi
+  (added back on cpu-share, where it had been removed, and on the Pi). Proxmox stays manual.
+- Pinned images (compose only; containers pick it up at their next recreate, same image):
+  n8n `docker.n8n.io/n8nio/n8n:2.39.8`, voice `ollama/ollama:0.40.25`, speaches by digest.
+- Weekly report: `scripts/app-versions` on every server (except HA) prints C|A|P|R lines;
+  `scripts/update-report` on n8n collects it via `csa-hub call run_command server=all`, adds HA
+  (`ha core/os/apps info`, read-only) + UniFi (apps, firmware, UDM disk), compares with GitHub /
+  Codeberg / code.forgejo.org releases and sends Telegram via server-notify.
+  `update-report.timer`: Sundays 16:43. Test by hand: `update-report --print`.
+  Hub rule (all servers): `/usr/local/sbin/app-versions`. Held upgrades listed in HELD (n8n major, k3s).
+  Security packages are left out of "waiting" (they install themselves within a day); restarts list
+  the packages that asked for them (Proxmox's unused 7.0 kernel is ignored).
+
 ## 2026-12-22: full update round with restarts (everything; Proxmox host not restarted)
 - 15 Ubuntu VMs: full-upgrade + `qm reboot` one at a time, each verified (kernel, services, apps).
   24.04 VMs now 6.8.0-163, 26.04 VMs 7.0.0-56. cpu-share: k3s + all Akash pods back. Pi: 23 pkgs,

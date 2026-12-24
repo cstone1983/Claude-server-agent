@@ -1,0 +1,9 @@
+[Unit]
+Description=Weekly home-lab update report (read-only, Telegram)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/update-report
+TimeoutStartSec=15min
