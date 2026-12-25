@@ -834,6 +834,23 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## The user's SSH key (one key for every server) - KEEP THIS
+- Public key (from the user's own SSH app, synced-ssh-client / SSH Sync). Only the PUBLIC half is
+  stored anywhere; the private half lives in the app (and its encrypted SSH Sync vault, backed up
+  nightly). If the app's key is lost, make a new one and swap it everywhere - this line can't
+  recover a private key.
+
+      ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcjyCPuC3WFj6T/hAfyjPRMECdSg97eHhczp9M7dL4e sshsync@sshsync
+
+- Installed 2026-12-25 for `stonec` (~/.ssh/authorized_keys, 600) on: AI-recipes, Fileshare,
+  Vm-finance, adguard, app-store, auth, blog, cpu-share, door-pi, genealogy, homebrain, n8n,
+  solar, thermostat-pi, voice. Password logins stay ON (user's rule).
+- Pending (user paused): Proxmox stonec (careful mode, needs approval); Home Assistant SSH add-on
+  (key saved in core_ssh options next to the hub key, takes effect at the add-on's next restart).
+  Not done: desktops 101/106 (no stonec account - ask), UDM SSH keys (ask).
+- New server checklist: add this key for stonec when building any new VM/Pi.
+- Remove/rotate everywhere: grep -v the key body from ~stonec/.ssh/authorized_keys via run_shell all.
+
 ## 2026-12-25: 32-bit ARM agent builds (door Pi)
 - Release now also ships `csa_linux_armv6.tar.gz` (GOARCH=arm GOARM=6, pure Go). install.sh maps
   armv6l/armv7l/armhf -> armv6 (one build runs on Pi Zero/1 and 32-bit OS on Pi 2/3/4); Go
