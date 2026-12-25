@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# update-report: weekly "what's outdated" summary for the home lab, sent to Telegram.
+# Runs on the n8n VM (root) from update-report.timer, or by hand (--print: show, don't send).
+# READ-ONLY everywhere:
+#   - every server: /usr/local/sbin/app-versions via the hub (pre-approved rule on all servers)
+#   - Home Assistant: `ha core/os/apps info` via the hub (read-only commands)
+#   - UniFi: the `unifi` helper (apps + device firmware flags)
+#   - latest releases: GitHub / Codeberg public APIs (anonymous, ~20 calls)
+# OS security updates install themselves daily (unattended-upgrades); this report lists what
+# still needs a person: app/container versions, leftover packages, restarts, HA, UniFi.
+import json, re, subprocess, sys, urllib.request
+
+HUB = "/usr/local/bin/csa-hub"
+UNIFI = "/usr/local/bin/unifi"
+NOTIFY = "/usr/local/bin/server-notify"
+
+# image (without tag) or app name -> (display name, source, repo, tag prefix to strip)
+UPSTREAM = {
+    "docker.n8n.io/n8nio/n8n":       ("n8n", "gh", "n8n-io/n8n", "n8n@"),
+    "ghcr.io/goauthentik/server":    ("Authentik", "gh", "goauthentik/authentik", "version/"),
+    "ghcr.io/goauthentik/proxy":     ("Authentik outpost", "gh", "goauthentik/authentik", "version/"),
+    "traefik":                       ("Traefik", "gh", "traefik/traefik", "v"),
+    "ghcr.io/homarr-labs/homarr":    ("Homarr", "gh", "homarr-labs/homarr", "v"),
+    "ghcr.io/gethomepage/homepage":  ("Homepage", "gh", "gethomepage/homepage", "v"),
+    "cloudflare/cloudflared":        ("cloudflared (container)", "gh", "cloudflare/cloudflared", ""),
+    "caddy":                         ("Caddy", "gh", "caddyserver/caddy", "v"),
+    "listmonk/listmonk":             ("listmonk", "gh", "knadh/listmonk", "v"),
+    "arp242/goatcounter":            ("GoatCounter", "gh", "arp242/goatcounter", "v"),
+    "ghcr.io/isso-comments/isso":    ("isso", "gh", "isso-comments/isso", ""),
+    "codeberg.org/forgejo/forgejo":  ("Forgejo", "cb", "forgejo/forgejo", "v"),
+    "data.forgejo.org/forgejo/runner": ("Forgejo runner", "fj", "forgejo/runner", "v"),
+    "app:adguard":                   ("AdGuard Home", "gh", "AdguardTeam/AdGuardHome", "v"),
+    "app:nextcloud":                 ("Nextcloud", "gh", "nextcloud/server", "v"),
+    "app:k3s":                       ("k3s", "gh", "k3s-io/k3s", "v"),
+    "app:ollama":                    ("Ollama", "gh", "ollama/ollama", "v"),
+}
+# Upgrades a person plans on purpose (see NOTES): shown, but marked "held".
+HELD = {"n8n": "major versions (n8n 3 is its own project)", "k3s": "tied to the Akash provider"}
+
+def run(argv, timeout=300):
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    return r.stdout
+
+def hub(tool, args, timeout=300):
+    return run([HUB, "call", tool, json.dumps(args)], timeout)
+
+def vtuple(s):
+    s = re.sub(r"^[^0-9]*", "", s or "").split("+")[0].split("-")[0]
+    parts = re.findall(r"\d+", s)
+    return tuple(int(p) for p in parts[:4]) if parts else None
+
+def latest(source, repo, prefix, cache={}):
+    key = (source, repo)
+    if key in cache:
+        return cache[key]
+    url = {"gh": f"https://api.github.com/repos/{repo}/releases?per_page=30",
+           "cb": f"https://codeberg.org/api/v1/repos/{repo}/releases?limit=30",
+           "fj": f"https://code.forgejo.org/api/v1/repos/{repo}/releases?limit=30"}[source]
+    best = None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "homelab-update-report",
+                                                   "Accept": "application/json"})
+        for rel in json.load(urllib.request.urlopen(req, timeout=20)):
+            tag = rel.get("tag_name", "")
+            if rel.get("prerelease") or rel.get("draft") or re.search(r"(alpha|beta|rc|dev|nightly)", tag, re.I):
+                continue
+            if prefix and not tag.startswith(prefix) and not (prefix == "v" and tag[:1].isdigit()):
+                continue
+            t = tag[len(prefix):] if prefix and tag.startswith(prefix) else tag
+            vt = vtuple(t)
+            if vt and (best is None or vt > best[0]):
+                best = (vt, t)
+    except Exception as e:
+        best = (None, f"lookup failed: {e.__class__.__name__}")
+    cache[key] = best
+    return best
+
+def split_image(img):
+    img = img.split("@")[0]
+    name, tag = (img.rsplit(":", 1) + [""])[:2] if ":" in img.split("/")[-1] else (img, "")
+    if name.startswith("docker.io/library/"):
+        name = name[len("docker.io/library/"):]
+    return name, tag
+
+# ---- collect from all servers ----------------------------------------------------------
+raw = hub("run_command", {"server": "all", "argv": ["/usr/local/sbin/app-versions"],
+                          "reason": "weekly update report (read-only)"}, timeout=400)
+servers, cur = {}, None
+for line in raw.splitlines():
+    m = re.match(r"^=== (.+) ===$", line)
+    if m:
+        cur = m.group(1); servers[cur] = {"lines": [], "note": ""}
+        continue
+    if cur is None:
+        continue
+    if re.match(r"^[CAPR]\|", line):
+        servers[cur]["lines"].append(line)
+    elif "NEEDS APPROVAL" in line or "offline" in line.lower() or line.startswith("Error"):
+        servers[cur]["note"] = line.strip()[:80]
+
+found = {}      # (display, installed) -> set of servers, plus upstream info
+pending, restarts, problems = [], [], []
+for srv, d in servers.items():
+    if d["note"] and not d["lines"]:
+        if srv != "home-assistant":
+            problems.append(f"{srv}: {d['note']}")
+        continue
+    for line in d["lines"]:
+        f = line.split("|")
+        if f[0] == "C":
+            name, tag = split_image(f[2])
+            key = name
+            if key not in UPSTREAM:
+                continue
+            label = f[3] if len(f) > 3 else ""
+            # floating tags ("caddy:2") say less than the image label ("v2.11.9"): use the more specific
+            tv, lv = vtuple(tag), vtuple(label)
+            ver = tag if tv and (not lv or len(tv) >= len(lv)) else (label if lv else "")
+        elif f[0] == "A":
+            key, ver = "app:" + f[1], f[2]
+            if key not in UPSTREAM:
+                continue
+        elif f[0] == "P":
+            # security updates install themselves daily (unattended-upgrades): count only the rest
+            other = int(f[1]) - int(f[2])
+            if other > 0:
+                pending.append(f"{srv} {other}")
+            continue
+        elif f[0] == "R":
+            pk = f[1].split()
+            if srv == "Proxmox" and pk and all(p.startswith("proxmox-kernel-7") for p in pk):
+                continue      # unused 7.0 kernel; Proxmox stays pinned to 6.8
+            restarts.append(f"{srv} ({', '.join(sorted(set(pk)))[:60]})" if pk else srv)
+            continue
+        else:
+            continue
+        disp, src, repo, prefix = UPSTREAM[key]
+        found.setdefault((disp, ver or "?", src, repo, prefix), set()).add(srv)
+
+outdated, unknown = [], []
+for (disp, ver, src, repo, prefix), srvs in sorted(found.items()):
+    lt = latest(src, repo, prefix)
+    where = ", ".join(sorted(srvs))
+    if not lt or lt[0] is None:
+        unknown.append(f"{disp} ({where}): {lt[1] if lt else 'no releases'}")
+        continue
+    cv = vtuple(ver)
+    if cv is None:
+        unknown.append(f"{disp} ({where}): running version unknown, latest {lt[1]}")
+    elif lt[0] > cv:
+        tag = ""
+        if lt[0][0] > cv[0]:
+            tag = " ⚠️ major"
+        base = disp.split(" ")[0]
+        if base in HELD:
+            tag += f" (held: {HELD[base]})"
+        outdated.append(f"• {disp} {ver} → {lt[1]}{tag} — {where}")
+
+# ---- Home Assistant -------------------------------------------------------------------
+def ha_json(argv):
+    out = hub("run_command", {"server": "home-assistant", "argv": argv}, timeout=60)
+    i, j = out.find("{"), out.rfind("}")
+    try:
+        return json.loads(out[i:j + 1]).get("data", {}) if i >= 0 else {}
+    except ValueError:
+        return {}
+
+ha = []
+for what, argv in (("Core", ["ha", "core", "info", "--raw-json"]), ("OS", ["ha", "os", "info", "--raw-json"])):
+    d = ha_json(argv)
+    if d.get("version") and d.get("version_latest") and d.get("update_available", d["version"] != d["version_latest"]):
+        ha.append(f"• HA {what} {d['version']} → {d['version_latest']}")
+for a in ha_json(["ha", "apps", "--raw-json"]).get("addons", []):
+    if a.get("update_available"):
+        ha.append(f"• {a.get('name')} {a.get('version')} → {a.get('version_latest')}")
+
+# ---- UniFi ----------------------------------------------------------------------------
+uni = []
+try:
+    apps = json.loads(run([UNIFI, "GET", "/api/apps"], 60) or "{}")
+    seen = set()
+    def walk(o):
+        if isinstance(o, dict):
+            if "name" in o and "version" in o and o.get("updateAvailable") and o["name"] not in seen:
+                seen.add(o["name"]); uni.append(f"• UniFi {o['name']} {o['version']} → {o['updateAvailable']}")
+            for v in o.values(): walk(v)
+        elif isinstance(o, list):
+            for v in o: walk(v)
+    walk(apps)
+    devs = json.loads(run([UNIFI, "GET", "net:stat/device"], 60) or "{}").get("data", [])
+    for d in devs:
+        if d.get("upgradable"):
+            uni.append(f"• {d.get('name')} {d.get('version')} → {d.get('upgrade_to_firmware', '?')}")
+    disk = json.loads(run([UNIFI, "GET", "/api/system"], 60) or "{}").get("ustorage", {}).get("disks", [])
+    for k in disk:
+        if k.get("healthy") not in (None, "good"):
+            uni.append(f"• ⚠️ UDM recording disk {k.get('healthy')}, {k.get('bad_sector', '?')} bad sectors")
+except Exception as e:
+    uni.append(f"• UniFi check failed: {e.__class__.__name__}")
+
+# ---- message --------------------------------------------------------------------------
+parts = []
+if outdated: parts += ["Apps and containers:"] + outdated
+if ha: parts += ["", "Home Assistant:"] + ha
+if uni: parts += ["", "UniFi:"] + uni
+if pending: parts += ["", "Non-security OS updates waiting: " + ", ".join(pending)]
+if restarts: parts += ["", "Needs a restart: " + ", ".join(restarts)]
+if problems: parts += ["", "Not checked: " + "; ".join(problems)]
+if unknown: parts += ["", "Couldn't compare: " + "; ".join(unknown)]
+text = "\n".join(parts).strip() or "Everything is up to date. 🎉"
+level = "warn" if any("major" in o for o in outdated) or restarts or problems else "info"
+
+if "--print" in sys.argv:
+    print(f"[{level}]\n{text}")
+else:
+    subprocess.run([NOTIFY, level, "Weekly update check", "-"], input=text, text=True, check=True, timeout=60)

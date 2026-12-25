@@ -834,6 +834,126 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-25: 32-bit ARM agent builds (door Pi)
+- Release now also ships `csa_linux_armv6.tar.gz` (GOARCH=arm GOARM=6, pure Go). install.sh maps
+  armv6l/armv7l/armhf -> armv6 (one build runs on Pi Zero/1 and 32-bit OS on Pi 2/3/4); Go
+  toolchain download uses linux-armv6l, cloudflared .deb uses -arm.
+- First user: the RFID door Pi (Pi Zero/1 class, armv6l), UDM name "Pi - Door Control (RFID)",
+  reserved on Main (recommended move to IoT pending).
+
+## 2026-12-24: automatic updates + weekly update report (improvement plan, section 1)
+- unattended-upgrades (security only, no automatic restarts) now on ALL Ubuntu VMs + the Pi
+  (added back on cpu-share, where it had been removed, and on the Pi). Proxmox stays manual.
+- Pinned images (compose only; containers pick it up at their next recreate, same image):
+  n8n `docker.n8n.io/n8nio/n8n:2.39.8`, voice `ollama/ollama:0.40.25`, speaches by digest.
+- Weekly report: `scripts/app-versions` on every server (except HA) prints C|A|P|R lines;
+  `scripts/update-report` on n8n collects it via `csa-hub call run_command server=all`, adds HA
+  (`ha core/os/apps info`, read-only) + UniFi (apps, firmware, UDM disk), compares with GitHub /
+  Codeberg / code.forgejo.org releases and sends Telegram via server-notify.
+  `update-report.timer`: Sundays 16:43. Test by hand: `update-report --print`.
+  Hub rule (all servers): `/usr/local/sbin/app-versions`. Held upgrades listed in HELD (n8n major, k3s).
+  Security packages are left out of "waiting" (they install themselves within a day); restarts list
+  the packages that asked for them (Proxmox's unused 7.0 kernel is ignored).
+
+## 2026-12-22: full update round with restarts (everything; Proxmox host not restarted)
+- 15 Ubuntu VMs: full-upgrade + `qm reboot` one at a time, each verified (kernel, services, apps).
+  24.04 VMs now 6.8.0-163, 26.04 VMs 7.0.0-56. cpu-share: k3s + all Akash pods back. Pi: 23 pkgs,
+  no restart needed. Agents all v0.1.34. Restart of n8n = brief hub "Bad Gateway" (standby), normal.
+- HA: backup first; Core 2026.12.3; Matter 9.4.0, OpenCode 3.6.0, Claude Terminal Pro 2.5.16,
+  Cloudflared add-on 7.1.0 (still stopped); Mushroom 5.5.0. Unavailable entities 82 -> 79.
+- UniFi: Protect 7.4.119, Talk 5.4.14, all 4 U6 APs 6.7.63 (one at a time; each ~5-10 min in
+  state 4 "upgrading" before it restarts). UDM disk: 114 bad sectors (was 113) - still at risk.
+- Apps: Nextcloud 35.0.4 (DB dump /root/nextcloud-db-*.sql.gz; schema check flags a harmless extra
+  index on oc_sharing_share_recipients), AdGuard 1.0.3 (binary /opt/AdGuardHome, not on PATH),
+  Ollama 0.40.25 on n8n (standalone `docker run`, recreated with the same flags) and voice,
+  Homepage 2.11.0, Homarr 2.17.1, cloudflared 2026.12.2 (auth, app-store), Starhaul Caddy 2.11.9,
+  Traefik v3.8.3 (n8n: now pinned, was `latest`; auth), Authentik 2026.11.1 + both outposts
+  (dump /opt/dashboard/backups/authentik-pre-2026.11-*.dump; refresh tokens now hashed, so OIDC
+  apps may ask for one new login).
+- Proxmox: 26 pkgs (PBS, qemu-server, lxc-pve, samba libs...), still pinned 6.8.12-43. A host
+  restart would load nothing new (no new 6.8 kernel / qemu), so it was not done.
+- Held on purpose: n8n 2.39.8 -> 3.x (major, own project) and k3s 1.35 -> 1.37 (Akash).
+- **Gotchas:** Starhaul runs `docker compose -f docker-compose.yml -f compose.tunnel.yml`; a plain
+  `docker compose up` drops the tunnel override (Caddy loses :8081 and grabs public 80/443) -
+  ~3 min outage tonight. Always reuse the container's `com.docker.compose.project.config_files`
+  label. n8n's compose still has `image: docker.n8n.io/n8nio/n8n` unpinned: never run a bare
+  `docker compose pull` there (would jump to n8n 3).
+
+## genealogy VM 119 (built 2026-12-16; database VM, DB/app chosen in another chat)
+- VM 119 "genealogy" (tags genealogy;database): Ubuntu 26.04.1 minimal, 2 vCPU host, 2 GB (balloon 0),
+  q35, onboot startup order=4. Disks on `VM`, thin: scsi0 32 GB system; scsi1 40 GB data = ext4 label
+  genealogy-data at /srv/genealogy (UUID in fstab, nofail,discard), owned by stonec. Data disk is a
+  different size from the system disk on purpose (autoinstall `match: size: smallest`).
+- Servers VLAN 10, static 10.10.11.119/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1.
+  2026-12-17 (user OK): 116.fw now allows DNS (udp+tcp 53) from 10.10.10.0/23 (backup
+  /root/116.fw.bak-20261216212212). Verified from n8n (public, .lan and a blocked ad domain);
+  restarted systemd-resolved on genealogy + homebrain so they use AdGuard first again. UDM static DNS genealogy.lan.stoneyshome.com; UniFi name
+  "genealogy (VM 119)".
+- Docker 29.1 + Compose (Ubuntu packages), qemu-guest-agent, unattended-upgrades, sysstat (28 days),
+  vm-health. Users admin (hub key, NOPASSWD sudo, password locked) + stonec (key, sudo, docker, no
+  password yet). SSH password logins on, root key-only.
+- 119.fw: policy_in DROP; 22 from +trusted; icmp. Open the DB/app port per source once known.
+- Nightly PBS job includes 119. Hub agent "genealogy" v0.1.34 + fallback_hub_urls, joined from n8n
+  (ha_ssh key, `csa-hub join-token --tags genealogy,database`) through a temporary 22-from-n8n rule
+  (removed). Install recipe: /root/vm119-install (seed; vmlinuz/initrd linked from vm118-install),
+  local:iso/cidata-119.iso. Install took ~13 min.
+
+## 2026-12-16: firewall enforced (observe rules -> blocks), port forwards trimmed
+- Backup first: /root/homelab-private/unifi-backup/{firewall-policies,portforward}-20261215-2010.json
+  on n8n (root-only). Baseline: HA 82 unavailable entities.
+- OBSERVE rules converted in place (PUT full object: action BLOCK, logging on,
+  create_allow_respond false; they block NEW connections only): Cameras->Internal/Servers/External,
+  IoT->Internal, IoT->Servers, Servers->Internal. Renamed "Block <src> to <dst>".
+- GOTCHA: PUT ignores `index`; order within a zone pair needs
+  `unifi PUT v2:firewall-policies/batch-reorder '{"source_zone_id","destination_zone_id",
+  "before_predefined_ids":[ids in order],"after_predefined_ids":[]}'`. "IoT to AdGuard DNS" briefly
+  (~2 min) sat below "Block IoT to Servers" until reordered. Changes take ~1 min to apply.
+- Address group "OBJ HA n8n Solar" -> "OBJ HA n8n Solar auth": + 10.10.11.117 (Homepage Ollama
+  widget). Old Main IPs (.1.116 HA, .1.86 n8n, .1.156 Solar) removed from all five OBJ groups the
+  same day; verified MQTT, Ollama and n8n->UDM still work.
+- Deleted 13 rules: OBSERVE IoT->Gateway and Servers->Gateway (no-ops: default allow),
+  8 disabled "Allow Established and Related"/"Allow LAN to All", and Thermostat/Shelly/Sonos
+  "to HA" rules aimed at Internal (HA's old Main address). 38 custom rules left.
+- Port forwards removed: rdc (3389 -> laptop), Minecraft (25565 -> VM 101). Only Akash (6) left.
+- Verified: cameras connected + recording; Pi MQTT to HA up, DNS via AdGuard; HA still 82
+  unavailable (none new); auth/n8n/HA reach laptop Ollama; voice -> Main now blocked.
+- n8n workflow "Homelab Agent" (xaO3RKeG6hCN0Id0, archived + inactive): HA address fixed to
+  10.10.11.103:8123 (HTTP node + agent prompt) via `n8n export:workflow --id` / sed /
+  `n8n import:workflow` inside the container (the MCP can't edit archived workflows); still archived.
+  No workflow references 10.10.1.116/.86/.156 any more.
+- HA: cover.garage_garage_door_north_garage_door often shows "open" - known bad sensor (user), ignore.
+
+## 2026-12-15: update round (all servers, no restarts)
+- Allowed form used (no approvals): `apt-get upgrade -y -q -o Dpkg::Options::=--force-confdef
+  -o Dpkg::Options::=--force-confold` (builtin allowed); Proxmox (careful mode) via dist-upgrade job.
+- sudo security update everywhere. On the 26.04 hosts the sudo alternative was "broken" and got
+  re-linked to sudo-rs (/usr/lib/cargo/bin/sudo, 0.2.13); verified root sudo and stonec rules on
+  all hosts afterwards. Also binutils, rust-coreutils, pango, libarchive.
+- Service restarts: AI-recipes nginx 1.24.0-2ubuntu7.23 (site 200), Fileshare Samba 4.19.5
+  ...9.10 (smbd/nmbd/wsdd up, Nextcloud 200), Pi NetworkManager (wlan0 back, MQTT reconnected).
+- Proxmox: pve-network, widget toolkit, libs + proxmox-kernel 7.0.14-34 installed only; still
+  running and pinned 6.8.12-43; web UI 200; 15 VMs running. Old kernels to prune when convenient:
+  6.8.12-4, 7.0.14-28/29/30/32.
+- HA: nothing pending. Nothing left pending anywhere; no restart flags.
+
+## 2026-12-14: v0.1.34, sysstat everywhere, UniFi names, doc, firewall review
+- v0.1.34 (PR #44): hub keeps approvals across restarts (/var/lib/csa-hub/approvals.json, 0600,
+  owner csa-hub; verified it is written); timedatectl read-only verbs with options are built-in
+  reads (verified: `timedatectl show -p Timezone --value` runs as read). All 17 agents, the hub
+  (n8n) and the standby hub (Vm-finance) on v0.1.34; HA add-on 0.1.34-1.
+- sysstat installed + enabled on Proxmox, adguard, app-store, auth, blog, homebrain, thermostat-pi
+  (others already had it); HISTORY=28 days everywhere. HA (HAOS) has none.
+- UniFi client names: 10.10.11.117 "auth (VM 117)", 10.10.11.118 "homebrain (VM 118)".
+- Google Doc: UDM read (clients/reservations section, DHCP ranges, port forwards, switch ports).
+- Firewall review (no changes yet, waiting for the user): default between custom zones is BLOCK;
+  the 8 OBSERVE rules are the only thing allowing Cameras->Internal/Servers/External,
+  IoT->Internal/Servers, Servers->Internal; IoT->Gateway and Servers->Gateway OBSERVE rules are
+  no-ops (default allow). No UDM flow logs exist. Proposed: block cameras (3), then IoT->Internal,
+  IoT->Servers, Servers->Internal + allow auth->laptop:11434 (Homepage Ollama widget); delete the
+  2 gateway OBSERVE rules, 8 disabled legacy rules and 2 stale "to Internal" HA rules; remove the
+  RDP (3389) and Minecraft port forwards. One n8n workflow still calls 10.10.1.116:8123 (old HA).
+- Voice dictation: done (user). speaches + ollama healthy, keyboard app in use (vk endpoints).
+
 ## 2026-12-13: k3s on cpu-share crashes during the nightly backup -> backup throttled
 - Alert: akash-provider-watchdog.service failed 2026-12-12 21:56. Cause: k3s exited 21:55
   (embedded etcd "apply request took too long" -> apiserver handler timeouts -> fatal), systemd
@@ -1263,7 +1383,7 @@ Only rules scoped to them by name or tag apply.
       desktops. CPU-Share already has one (104.fw).
       Found while verifying: proxmox.lan without :8006 (443 REDIRECT) did
       not work from VMs on the host; changed to an explicit DNAT, works now.
-- [ ] **Network overhaul: enforce the blocks** after reviewing the observe
+- [x] **Network overhaul: enforce the blocks** (done 2026-12-16, see that section) after reviewing the observe
       logs (IoT, Cameras, Servers, DMZ); keep allow rules above the blocks
       (the "HA to TVs on Main" rule was added after the observe rule). Then
       remove the old IPs from the OBJ groups. All VMs moved 2026-11-11.
@@ -1448,7 +1568,9 @@ Only rules scoped to them by name or tag apply.
       kernel 7.0 is incompatible with this Haswell-EP R630, not a hardware
       fault. Stay on 6.8; next try 6.17.13 (a one-time GRUB boot), then pin
       it if it works.
-- [ ] **Move the pinned kernel 6.8 to 6.17** (6.8 is the PVE 8 kernel).
+- [ ] **Proxmox kernel:** runs pinned 6.8.12-43 (7.0 resets the R630, see above; no 6.17 build is
+      offered for PVE 9). Revisit when a newer 7.x or a BIOS fix is out. Old packages that could be
+      removed: 6.8.12-4, 7.0.14-28/29/30 (keep 6.8.12-43 and the newest 7.0 for a retry).
 - [ ] **Power supply 2:** the SEL shows input-power losses in Mar/Apr 2025. Check that both PSUs are plugged into separate live circuits and that redundancy shows OK.
 - [x] **Hands-off mode** (v0.1.25, PR #35, 2026-11-08): the approvals page can
       auto-approve actions for 30 min-12 h on all servers or one server.

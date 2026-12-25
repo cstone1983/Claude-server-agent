@@ -90,8 +90,10 @@ check_os() {
 
 detect_arch() {
   case "$(uname -m)" in
-    x86_64|amd64) ARCH=amd64 ;;
-    aarch64|arm64) ARCH=arm64 ;;
+    x86_64|amd64) ARCH=amd64; GO_ARCH=amd64; CF_ARCH=amd64 ;;
+    aarch64|arm64) ARCH=arm64; GO_ARCH=arm64; CF_ARCH=arm64 ;;
+    # 32-bit ARM (Pi Zero/1 = armv6l, 32-bit OS on Pi 2/3/4 = armv7l): one ARMv6 build runs on both
+    armv6l|armv7l|armv8l|armhf|arm) ARCH=armv6; GO_ARCH=armv6l; CF_ARCH=arm ;;
     *) die "unsupported CPU architecture $(uname -m)" ;;
   esac
 }
@@ -122,7 +124,7 @@ build_from_source() {
     gobin="$(command -v go)"
   else
     say "Fetching Go $GO_VERSION toolchain (temporary)"
-    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" | tar -xz -C "$TMP"
+    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | tar -xz -C "$TMP"
     gobin="$TMP/go/bin/go"
   fi
   git clone -q --depth 1 --branch "$REF" "https://github.com/$REPO.git" "$TMP/src" \
@@ -461,7 +463,7 @@ wait_for_hub() {
 install_cloudflared() {
   if ! command -v cloudflared >/dev/null; then
     say "Installing cloudflared"
-    curl -fsSL -o "$TMP/cloudflared.deb" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH}.deb"
+    curl -fsSL -o "$TMP/cloudflared.deb" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CF_ARCH}.deb"
     dpkg -i "$TMP/cloudflared.deb" >/dev/null
   fi
   if systemctl list-unit-files cloudflared.service >/dev/null 2>&1 && systemctl is-enabled cloudflared >/dev/null 2>&1; then

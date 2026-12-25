@@ -1,0 +1,24 @@
+#!/bin/bash
+# app-versions: READ-ONLY list of what runs on this server and its versions, for the weekly
+# update-report on n8n (collected through the hub; pre-approved rule on all servers).
+# Output lines (one fact per line, "|" separated):
+#   C|<container>|<image>|<image version label>   running Docker container
+#   A|<app>|<version>                             app installed outside Docker (or Ollama)
+#   P|<pending apt updates>|<of which security>   from the cached package lists (refreshed daily)
+#   R|<packages that asked for a restart>         /var/run/reboot-required exists
+set -u
+if command -v docker >/dev/null 2>&1; then
+  docker ps --format '{{.Names}}|{{.Image}}|{{.Label "org.opencontainers.image.version"}}' 2>/dev/null | sed 's/^/C|/'
+  if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx ollama; then
+    echo "A|ollama|$(docker exec ollama ollama --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | tail -1)"
+  fi
+fi
+[ -x /opt/AdGuardHome/AdGuardHome ] && echo "A|adguard|$(/opt/AdGuardHome/AdGuardHome --version 2>/dev/null | grep -oE 'v[0-9][0-9.]*' | head -1)"
+[ -f /var/www/nextcloud/version.php ] && echo "A|nextcloud|$(grep -oE "OC_VersionString = '[^']+" /var/www/nextcloud/version.php | cut -d"'" -f2)"
+command -v k3s >/dev/null 2>&1 && echo "A|k3s|$(k3s --version 2>/dev/null | head -1 | awk '{print $3}')"
+if command -v apt-get >/dev/null 2>&1; then
+  l=$(apt list --upgradable 2>/dev/null | grep -v '^Listing')
+  echo "P|$(printf '%s' "$l" | grep -c .)|$(printf '%s' "$l" | grep -c -- '-security')"
+fi
+[ -f /var/run/reboot-required ] && echo "R|$(tr '\n' ' ' < /var/run/reboot-required.pkgs 2>/dev/null)"
+true

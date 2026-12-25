@@ -41,11 +41,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          for arch in amd64 arm64; do
+          # armv6 = 32-bit ARM (Pi Zero/1, and 32-bit OS on Pi 2/3/4)
+          for arch in amd64 arm64 armv6; do
             out="build/$arch"
             mkdir -p "$out"
+            goarch=$arch; goarm=""
+            if [ "$arch" = armv6 ]; then goarch=arm; goarm=6; fi
             for cmd in csa-hub csa-agent; do
-              CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              CGO_ENABLED=0 GOOS=linux GOARCH=$goarch GOARM=$goarm go build -trimpath \
                 -ldflags "-s -w -X github.com/cstone1983/Claude-server-agent/internal/version.Version=${TAG} -X github.com/cstone1983/Claude-server-agent/internal/version.Commit=${GITHUB_SHA::7}" \
                 -o "$out/$cmd" ./cmd/$cmd
             done
