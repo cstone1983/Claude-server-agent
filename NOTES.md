@@ -834,6 +834,13 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-25: 32-bit ARM agent builds (door Pi)
+- Release now also ships `csa_linux_armv6.tar.gz` (GOARCH=arm GOARM=6, pure Go). install.sh maps
+  armv6l/armv7l/armhf -> armv6 (one build runs on Pi Zero/1 and 32-bit OS on Pi 2/3/4); Go
+  toolchain download uses linux-armv6l, cloudflared .deb uses -arm.
+- First user: the RFID door Pi (Pi Zero/1 class, armv6l), UDM name "Pi - Door Control (RFID)",
+  reserved on Main (recommended move to IoT pending).
+
 ## 2026-12-24: automatic updates + weekly update report (improvement plan, section 1)
 - unattended-upgrades (security only, no automatic restarts) now on ALL Ubuntu VMs + the Pi
   (added back on cpu-share, where it had been removed, and on the Pi). Proxmox stays manual.
