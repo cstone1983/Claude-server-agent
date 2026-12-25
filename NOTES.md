@@ -834,6 +834,16 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-25: power outage check (all good after one fix)
+- Proxmox booted clean (pinned 6.8.12-43), every onboot VM running, ZFS healthy, 10 tunnels healthy,
+  all containers up, Akash 17 pods, UniFi 8/8 + both cameras recording, all public sites OK.
+- HA agent add-on crash-looped: `/etc/csa/agent.yaml: yaml: control characters are not allowed`
+  (file corrupted by the power cut). Fix: restore ONLY that add-on from the newest HA backup:
+  `hassio.restore_partial {slug: <backup>, homeassistant: false, addons: [3571fe5c_csa_agent]}`
+  -> reconnected with identity and rules intact. (Alternative: clear /data/etc/agent.yaml and
+  set a fresh join_token - loses its local rules.)
+- door-pi offline since 04:38 UTC (before the outage), not on the network - check power/Wi-Fi.
+
 ## The user's SSH key (one key for every server) - KEEP THIS
 - Public key (from the user's own SSH app, synced-ssh-client / SSH Sync). Only the PUBLIC half is
   stored anywhere; the private half lives in the app (and its encrypted SSH Sync vault, backed up
