@@ -45,7 +45,13 @@ log "=== off-site sync started"
 # Wait for tonight's backups (VM backup and file server backup) to finish, up to 5 hours
 # (the VM backup is speed-limited to 200 MiB/s since 2026-12-12; a full read after a
 # host restart can take ~3.5 h).
-busy() { pgrep -x vzdump >/dev/null || ! flock -n /run/pve-fileserver-backup.lock true; }
+# A scheduled backup runs as a Proxmox worker named "task UPID:...:vzdump:..." (not "vzdump"),
+# so also look for a running vzdump task: in tasks/active a running task has only its UPID.
+vzdump_running() {
+  pgrep -x vzdump >/dev/null || pgrep -f 'UPID:[^ ]*:vzdump:' >/dev/null ||
+    awk 'NF==1 && /:vzdump:/ {f=1} END {exit !f}' /var/log/pve/tasks/active 2>/dev/null
+}
+busy() { vzdump_running || ! flock -n /run/pve-fileserver-backup.lock true; }
 for _ in $(seq 300); do busy || break; sleep 60; done
 busy && fail "tonight's backups were still running after 5 hours"
 

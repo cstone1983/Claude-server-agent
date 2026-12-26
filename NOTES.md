@@ -834,6 +834,21 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-26: second power outage - backups checked and rerun
+- Nightly VM backup (21:30) had finished before the cut: all 15 VMs complete in PBS.
+- App backups that catch up at boot failed (DB still starting): genealogy-backup,
+  homebrain-backup, pantry-backup -> rerun OK. Added drop-in `retry.conf` (Restart=on-failure,
+  RestartSec=2min, StartLimitBurst=6/1h) to those three so a boot-time catch-up just retries.
+- BUG fixed in pbs-offsite-sync: it never waited for the nightly backup (`pgrep -x vzdump`
+  doesn't match the scheduled worker "task UPID:...:vzdump:..."), so the 23:00 Drive copy raced
+  the 21:30 backup and missed every VM backed up after 23:00. Now also checks `pgrep -f
+  'UPID:[^ ]*:vzdump:'` and running vzdump entries (1 field) in /var/log/pve/tasks/active.
+  Proxmox copy updated (md5 4b9284cc...), Drive copy rerun 2026-12-26 05:15.
+- Leftover INCOMPLETE PBS snapshot vm/112/2026-12-25T03:29:15Z (only .tmp_fidx files, from an
+  interrupted Fileshare backup) blocks Drive retention ("no index files ... not deleting").
+  Remove it (ask first: it deletes a backup, even if broken).
+- vk-word-review (voice) failed at boot with 502 (dependency not up yet) -> rerun OK.
+
 ## 2026-12-25: power outage check (all good after one fix)
 - Proxmox booted clean (pinned 6.8.12-43), every onboot VM running, ZFS healthy, 10 tunnels healthy,
   all containers up, Akash 17 pods, UniFi 8/8 + both cameras recording, all public sites OK.
