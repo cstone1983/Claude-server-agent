@@ -834,6 +834,28 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## autopilot VM 120 (built 2026-12-26; app/DB installed later by the autopilot channel)
+- VM 120 "autopilot" (tag autopilot): Ubuntu 26.04.1 server-minimal (same autoinstall recipe as
+  119, /root/vm120-install, local:iso/cidata-120.iso; install ~15 min), 4 vCPU host, 8 GB (balloon
+  0), q35, one 64 GB disk on `VM` (thin), onboot startup order=4, guest agent on.
+- Servers VLAN 10, static 10.10.11.120/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1.
+  Name autopilot.lan.stoneyshome.com: AdGuard rewrite (new) + UDM static DNS record changed from
+  10.10.11.110 (stopped old VM 110 "Autopilot-Climate", left alone with its backups) to .120.
+  UniFi name "autopilot (VM 120)". TZ America/New_York, NTP synced.
+- Docker 29.1 + Compose 2.40, git 2.53, unattended-upgrades, sysstat (28 d), vm-health, app-versions.
+  Users admin (hub key) + stonec (laptop key + SSH Sync key, sudo, docker). Fully updated, 7.0.0-56.
+- Hub agent "autopilot" v0.1.35 (agt_b8d5e146e30ccc84) + fallback_hub_urls; joined from n8n via
+  ha_ssh through a temporary 22-from-n8n rule (removed, verified blocked).
+- 120.fw: policy_in DROP; 22 from +trusted; icmp. No outside access (no tunnel / forward).
+  102.fw (n8n) + `IN ACCEPT -source 10.10.11.120 -p tcp -dport 80,443` (backup
+  /root/102.fw.bak-20261226110050). HA 8123 reachable (103 accepts the Servers network).
+  n8n's public name and webhooks are behind Authentik (302); there is no n8n.lan router yet -
+  add a LAN route (webhooks) on n8n's Traefik if autopilot needs to call n8n.
+- Nightly PBS job includes 120. Lesson: change the job's vmid list via the API (read with
+  `pvesh get /cluster/backup/<id>`); a mawk parse of jobs.cfg returned "" and briefly set it to ",120".
+- RAM: running VMs now 196 GB allocated on a 188 GB host (~79 GB actually used). cpu-share has 64 GB.
+- Web page goes behind Authentik once it exists.
+
 ## 2026-12-26: second power outage - backups checked and rerun
 - Nightly VM backup (21:30) had finished before the cut: all 15 VMs complete in PBS.
 - App backups that catch up at boot failed (DB still starting): genealogy-backup,
