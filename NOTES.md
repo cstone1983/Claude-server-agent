@@ -834,6 +834,24 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## 2026-12-30: update round (user away; no Proxmox host restart)
+- OS security fixes (cryptsetup, sqlite, rsyslog, curl, sudo): unattended-upgrades had already
+  installed them at 06:55 on most servers; voice done by hand. No kernels, no restarts.
+- Agents v0.1.35 on all 17 Linux servers. HA add-on 0.1.35-1 (PR #46) FAILS to build in the
+  Supervisor ("Docker build failed", no build output in the log; both GitHub downloads work) -
+  add-on left on 0.1.34-1, working. To investigate (base image `amd64-base:latest` / apk?).
+- Proxmox: pve-qemu-kvm 11.1.3 + 2 pkgs, still pinned 6.8.12-43. Host NOT restarted (user away;
+  hub runs on it). Instead every VM was restarted one at a time (`qm reboot`) to load the new QEMU
+  (HA VM 103 last, after its Zigbee OTA), n8n last; all verified.
+- HA: Core 2026.12.4, OS 18.4, Z-Wave JS 1.13.1, Cloudflared 7.2.0, Mushroom 5.5.1,
+  mini-graph-card 0.14.1, 3 Zigbee temp-sensor firmware OTAs. HA-MCP 10.0.1 (major) held.
+- UniFi Network 11.1.65, Access 4.3.33 (after the Network restart the controller showed APs/switch
+  "offline" for ~2 min while they re-informed - normal).
+- Ollama 0.40.26 on voice (compose pin) and n8n (standalone, now pinned `ollama/ollama:0.40.26`).
+  Forgejo runner 13.3.0. Forgejo itself NOT updated: codeberg.org (releases + registry) timed out.
+- Fourth power cut: host booted 2026-12-29 03:45. Nightly backup 12-29 backed up all 16 VMs; the
+  fixed pbs-offsite-sync waited for it (start 23:00, done 04:48, 0 missing, retention OK).
+
 ## autopilot VM 120 (built 2026-12-26; app/DB installed later by the autopilot channel)
 - VM 120 "autopilot" (tag autopilot): Ubuntu 26.04.1 server-minimal (same autoinstall recipe as
   119, /root/vm120-install, local:iso/cidata-120.iso; install ~15 min), 4 vCPU host, 8 GB (balloon
