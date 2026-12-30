@@ -834,6 +834,70 @@ Result 2026-12-06 (nothing installed):
 - Deploy order: Proxmox agent first (else it alerts on the 7.0 kernel), then the other agents and
   both hubs (n8n primary; Vm-finance standby by hand - see the v0.1.31 note).
 
+## autopilot VM 120 (built 2026-12-26; app/DB installed later by the autopilot channel)
+- VM 120 "autopilot" (tag autopilot): Ubuntu 26.04.1 server-minimal (same autoinstall recipe as
+  119, /root/vm120-install, local:iso/cidata-120.iso; install ~15 min), 4 vCPU host, 8 GB (balloon
+  0), q35, one 64 GB disk on `VM` (thin), onboot startup order=4, guest agent on.
+- Servers VLAN 10, static 10.10.11.120/23 gw 10.10.10.1, DNS 10.10.11.116 then 10.10.10.1.
+  Name autopilot.lan.stoneyshome.com: AdGuard rewrite (new) + UDM static DNS record changed from
+  10.10.11.110 (stopped old VM 110 "Autopilot-Climate", left alone with its backups) to .120.
+  UniFi name "autopilot (VM 120)". TZ America/New_York, NTP synced.
+- Docker 29.1 + Compose 2.40, git 2.53, unattended-upgrades, sysstat (28 d), vm-health, app-versions.
+  Users admin (hub key) + stonec (laptop key + SSH Sync key, sudo, docker). Fully updated, 7.0.0-56.
+- Hub agent "autopilot" v0.1.35 (agt_b8d5e146e30ccc84) + fallback_hub_urls; joined from n8n via
+  ha_ssh through a temporary 22-from-n8n rule (removed, verified blocked).
+- 120.fw: policy_in DROP; 22 from +trusted; icmp. No outside access (no tunnel / forward).
+  102.fw (n8n) + `IN ACCEPT -source 10.10.11.120 -p tcp -dport 80,443` (backup
+  /root/102.fw.bak-20261226110050). HA 8123 reachable (103 accepts the Servers network).
+  n8n's public name and webhooks are behind Authentik (302); there is no n8n.lan router yet -
+  add a LAN route (webhooks) on n8n's Traefik if autopilot needs to call n8n.
+- Nightly PBS job includes 120. Lesson: change the job's vmid list via the API (read with
+  `pvesh get /cluster/backup/<id>`); a mawk parse of jobs.cfg returned "" and briefly set it to ",120".
+- RAM: running VMs now 196 GB allocated on a 188 GB host (~79 GB actually used). cpu-share has 64 GB.
+- Web page goes behind Authentik once it exists.
+
+## 2026-12-26: second power outage - backups checked and rerun
+- Nightly VM backup (21:30) had finished before the cut: all 15 VMs complete in PBS.
+- App backups that catch up at boot failed (DB still starting): genealogy-backup,
+  homebrain-backup, pantry-backup -> rerun OK. Added drop-in `retry.conf` (Restart=on-failure,
+  RestartSec=2min, StartLimitBurst=6/1h) to those three so a boot-time catch-up just retries.
+- BUG fixed in pbs-offsite-sync: it never waited for the nightly backup (`pgrep -x vzdump`
+  doesn't match the scheduled worker "task UPID:...:vzdump:..."), so the 23:00 Drive copy raced
+  the 21:30 backup and missed every VM backed up after 23:00. Now also checks `pgrep -f
+  'UPID:[^ ]*:vzdump:'` and running vzdump entries (1 field) in /var/log/pve/tasks/active.
+  Proxmox copy updated (md5 4b9284cc...), Drive copy rerun 2026-12-26 05:15.
+- Leftover INCOMPLETE PBS snapshot vm/112/2026-12-25T03:29:15Z (only .tmp_fidx files, from an
+  interrupted Fileshare backup) blocks Drive retention ("no index files ... not deleting").
+  Remove it (ask first: it deletes a backup, even if broken).
+- vk-word-review (voice) failed at boot with 502 (dependency not up yet) -> rerun OK.
+
+## 2026-12-25: power outage check (all good after one fix)
+- Proxmox booted clean (pinned 6.8.12-43), every onboot VM running, ZFS healthy, 10 tunnels healthy,
+  all containers up, Akash 17 pods, UniFi 8/8 + both cameras recording, all public sites OK.
+- HA agent add-on crash-looped: `/etc/csa/agent.yaml: yaml: control characters are not allowed`
+  (file corrupted by the power cut). Fix: restore ONLY that add-on from the newest HA backup:
+  `hassio.restore_partial {slug: <backup>, homeassistant: false, addons: [3571fe5c_csa_agent]}`
+  -> reconnected with identity and rules intact. (Alternative: clear /data/etc/agent.yaml and
+  set a fresh join_token - loses its local rules.)
+- door-pi offline since 04:38 UTC (before the outage), not on the network - check power/Wi-Fi.
+
+## The user's SSH key (one key for every server) - KEEP THIS
+- Public key (from the user's own SSH app, synced-ssh-client / SSH Sync). Only the PUBLIC half is
+  stored anywhere; the private half lives in the app (and its encrypted SSH Sync vault, backed up
+  nightly). If the app's key is lost, make a new one and swap it everywhere - this line can't
+  recover a private key.
+
+      ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEcjyCPuC3WFj6T/hAfyjPRMECdSg97eHhczp9M7dL4e sshsync@sshsync
+
+- Installed 2026-12-25 for `stonec` (~/.ssh/authorized_keys, 600) on: AI-recipes, Fileshare,
+  Vm-finance, adguard, app-store, auth, blog, cpu-share, door-pi, genealogy, homebrain, n8n,
+  solar, thermostat-pi, voice. Password logins stay ON (user's rule).
+- Pending (user paused): Proxmox stonec (careful mode, needs approval); Home Assistant SSH add-on
+  (key saved in core_ssh options next to the hub key, takes effect at the add-on's next restart).
+  Not done: desktops 101/106 (no stonec account - ask), UDM SSH keys (ask).
+- New server checklist: add this key for stonec when building any new VM/Pi.
+- Remove/rotate everywhere: grep -v the key body from ~stonec/.ssh/authorized_keys via run_shell all.
+
 ## 2026-12-25: 32-bit ARM agent builds (door Pi)
 - Release now also ships `csa_linux_armv6.tar.gz` (GOARCH=arm GOARM=6, pure Go). install.sh maps
   armv6l/armv7l/armhf -> armv6 (one build runs on Pi Zero/1 and 32-bit OS on Pi 2/3/4); Go
