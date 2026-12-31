@@ -481,7 +481,7 @@ var All = []Def{
 	},
 	{
 		Name: "tablet_device", Title: "Tablet device", Tablet: true, OneTarget: true, Destructive: true,
-		Description: "Act on a tablet itself. wake turns the screen on and runs immediately. reboot restarts it and brings its kept-open app back (offline for one to three minutes; confirm with list_servers, then tablet_status); configure changes the kept-open app or the nightly updates; both need the user's approval unless allowlisted. release gives up full management for good (getting it back needs adb at the tablet) and needs its own approval every time: only when the user asked for exactly that.",
+		Description: "Act on a tablet itself. wake turns the screen on. reboot restarts it and brings its kept-open app back (offline for one to three minutes; confirm with list_servers, then tablet_status). Both run immediately, but a second reboot within 30 minutes needs the user's approval: if one restart didn't help, tell the user instead of trying again. configure changes the kept-open app or the nightly updates and needs approval unless allowlisted. release gives up full management for good (getting it back needs adb at the tablet) and needs its own approval every time: only when the user asked for exactly that.",
 		Props: map[string]Prop{
 			"action":      {Type: "string", Desc: "What to do.", Enum: []string{"wake", "reboot", "configure", "release"}},
 			"keep_open":   {Type: "string", Desc: `configure: package of the app to bring back after a restart or an update; "none" for none.`},
