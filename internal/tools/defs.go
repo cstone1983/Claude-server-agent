@@ -466,26 +466,26 @@ var All = []Def{
 	},
 	{
 		Name: "tablet_status", Title: "Tablet status", Tablet: true, ReadOnly: true,
-		Description: "Overview of a wall tablet that runs the Tablet Control app: Android version, battery, what is in front, which app it keeps open, whether it has full management and can tap, its Stone Apps with installed and newest versions, and the last things it did.",
-		Props:       map[string]Prop{"refresh": {Type: "boolean", Desc: "Read the Stone Apps catalog again first (it is read every hour anyway)."}},
+		Description: "Overview of a wall tablet that runs the Tablet Control app: Android version, battery, what is in front, which app it keeps open, whether it has full management and can tap, its apps from the user's own catalog(s) with installed version and any UPDATE WAITING, and what it did last. Tablets are the entries tagged \"tablet\" in list_servers. Use it to check for updates and to confirm that one went in.",
+		Props:       map[string]Prop{"refresh": {Type: "boolean", Desc: "Read the app catalog again first. Use it whenever the question is whether updates are waiting; otherwise the list can be an hour old."}},
 	},
 	{
 		Name: "tablet_app", Title: "Tablet apps", Tablet: true, Destructive: true,
-		Description: "Update, open, install or remove an app on a tablet. Only apps from the user's own Stone Apps catalog, with its signature and the release key checked on the tablet. update and open run immediately; install needs the user's approval unless allowlisted; uninstall also deletes the app's data and needs its own approval every time. An update restarts the app it updates. If it is still working after 40 seconds it says so; then use tablet_status.",
+		Description: "Update, open, install or remove an app on a tablet, silently, with no taps. Only apps from the catalog(s) set up on that tablet (the user's own F-Droid-style store, Stone Apps), whose signatures the tablet checks. update reads the catalog again and installs what is newer; it and open run immediately. install (an app that isn't on the tablet yet) needs the user's approval unless allowlisted; uninstall also deletes the app's data and needs its own approval every time. An update restarts the app it updates, and the wall display's app is reopened. The answer names each app with its old and new version. If it is still working after 40 seconds it says so and goes on by itself; then confirm with tablet_status.",
 		Props: map[string]Prop{
 			"action":  {Type: "string", Desc: "What to do.", Enum: []string{"update", "open", "install", "uninstall"}},
-			"package": {Type: "string", Desc: "The app's package name (see tablet_status). update without it updates every installed Stone App."},
+			"package": {Type: "string", Desc: "The app's package name, as tablet_status lists it. update without it updates every app from the catalog(s)."},
 			"reason":  reason,
 		},
 		Required: []string{"action"},
 	},
 	{
 		Name: "tablet_device", Title: "Tablet device", Tablet: true, OneTarget: true, Destructive: true,
-		Description: "Act on a tablet itself. wake turns the screen on and runs immediately. reboot restarts it and brings its kept-open app back; configure changes the kept-open app or the nightly updates; both need the user's approval unless allowlisted. release gives up full management for good (getting it back needs adb at the tablet) and needs its own approval every time: only when the user asked for exactly that.",
+		Description: "Act on a tablet itself. wake turns the screen on and runs immediately. reboot restarts it and brings its kept-open app back (offline for one to three minutes; confirm with list_servers, then tablet_status); configure changes the kept-open app or the nightly updates; both need the user's approval unless allowlisted. release gives up full management for good (getting it back needs adb at the tablet) and needs its own approval every time: only when the user asked for exactly that.",
 		Props: map[string]Prop{
 			"action":      {Type: "string", Desc: "What to do.", Enum: []string{"wake", "reboot", "configure", "release"}},
 			"keep_open":   {Type: "string", Desc: `configure: package of the app to bring back after a restart or an update; "none" for none.`},
-			"auto_update": {Type: "boolean", Desc: "configure: update installed Stone Apps by itself every night."},
+			"auto_update": {Type: "boolean", Desc: "configure: update by itself every night (off by default: updates run when the user asks)."},
 			"update_hour": {Type: "integer", Desc: "configure: hour of the nightly update, 0-23, the tablet's time."},
 			"reason":      reason,
 		},
