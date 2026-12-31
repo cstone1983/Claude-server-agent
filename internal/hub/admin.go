@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/cstone1983/Claude-server-agent/internal/audit"
+	"github.com/cstone1983/Claude-server-agent/internal/tools"
 )
 
 // adminHandler serves the local admin API on a root-only unix socket. It is
@@ -116,16 +118,22 @@ func (h *Hub) adminHandler() http.Handler {
 				return
 			}
 		}
-		found := false
+		found, kind := false, false
 		h.store.Update(func(d *stateData) error {
 			for _, a := range d.Agents {
 				if a.Name == r.PathValue("name") {
-					a.Tags = dedupe(req.Tags)
 					found = true
+					if kind = a.isTablet() != slices.Contains(req.Tags, tools.TabletTag); !kind {
+						a.Tags = dedupe(req.Tags)
+					}
 				}
 			}
 			return nil
 		})
+		if kind {
+			http.Error(w, errTabletTag.Error(), http.StatusBadRequest)
+			return
+		}
 		if !found {
 			http.Error(w, "no such server", http.StatusNotFound)
 			return

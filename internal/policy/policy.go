@@ -82,6 +82,11 @@ func (r Rule) Describe() string {
 	return r.String()
 }
 
+// IsEmpty reports whether the rule names nothing to allow.
+func (r Rule) IsEmpty() bool {
+	return len(r.Argv) == 0 && r.Shell == "" && len(r.WritePaths) == 0 && len(r.ReadPaths) == 0
+}
+
 func (r Rule) String() string {
 	switch {
 	case len(r.Argv) > 0:

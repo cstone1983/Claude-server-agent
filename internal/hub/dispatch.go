@@ -81,12 +81,13 @@ func (h *Hub) Invoke(ctx context.Context, caller Caller, tool string, args json.
 	if raw, ok := m["server"]; ok {
 		json.Unmarshal(raw, &server)
 		delete(m, "server")
+		server = strings.TrimSpace(server)
 	}
 	targets, err := h.resolveTargets(server, caller.Servers)
 	if err != nil {
 		return Outcome{Text: err.Error(), IsError: true}
 	}
-	if strings.TrimSpace(server) == "all" {
+	if server == "all" {
 		// "all" means every server, as it did before tablets could join, and for a
 		// tablet tool every tablet.
 		if targets = onlyKind(targets, def.Tablet); len(targets) == 0 {

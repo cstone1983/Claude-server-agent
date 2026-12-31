@@ -4,7 +4,7 @@
 <div class="card power-card">
   <div class="chips"><span class="chip power">Hands-off mode is ON</span>
     <span class="muted small">until <time datetime="{{iso .D.Auto.Until}}">{{iso .D.Auto.Until}}</time> (<time datetime="{{iso .D.Auto.Until}}" data-fmt="rel">{{iso .D.Auto.Until}}</time>)</span></div>
-  <p class="small" style="margin:.5rem 0 0">Actions on <strong>{{.D.AutoLabel}}</strong> are approved automatically. Still asked every time: reboots that need their own OK and "always allow" rule requests. Anything a server's policy denies stays denied.</p>
+  <p class="small" style="margin:.5rem 0 0">Actions on <strong>{{.D.AutoLabel}}</strong> are approved automatically. Still asked every time: reboots and tablet actions that need their own OK, and "always allow" rule requests. Anything a server's policy denies stays denied.</p>
   <form method="post" class="btn-row"><input type="hidden" name="op" value="auto_off"><button class="btn danger">Turn hands-off mode off</button></form>
 </div>
 {{else}}
@@ -30,11 +30,12 @@
     <span class="muted small"><time datetime="{{iso .CreatedAt}}" data-fmt="rel">{{iso .CreatedAt}}</time></span></div>
   <div class="cmd">{{$g.Summary}}</div>
   {{if $g.Reason}}<div class="secondary-text small">Reason: {{$g.Reason}}</div>{{end}}
-  <p class="small" style="margin:.5rem 0 0">This restarts <strong>{{.Server}}</strong>{{if hasTag .ServerTags "proxmox"}}: <strong>every VM on this host goes down</strong> until it is back{{end}}. It is approved on its own, once, and can never be always-allowed.</p>
+  {{if hasTag .ServerTags "tablet"}}<p class="small" style="margin:.5rem 0 0">This is a tablet. What you approve is exactly the action above, on its own and once. It can never be always-allowed.</p>
+  {{else}}<p class="small" style="margin:.5rem 0 0">This restarts <strong>{{.Server}}</strong>{{if hasTag .ServerTags "proxmox"}}: <strong>every VM on this host goes down</strong> until it is back{{end}}. It is approved on its own, once, and can never be always-allowed.</p>{{end}}
   <form method="post" class="btn-row" autocomplete="off">
     <input type="hidden" name="id" value="{{.ID}}">
     <input name="code" type="text" inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" placeholder="Authenticator code" aria-label="Authenticator code" style="max-width:11rem">
-    <button class="btn power" name="action" value="approve">⏻ Approve restart of {{.Server}}</button>
+    <button class="btn power" name="action" value="approve">{{if hasTag .ServerTags "tablet"}}Approve on {{.Server}}{{else}}⏻ Approve restart of {{.Server}}{{end}}</button>
     <button class="btn danger" name="action" value="deny">Deny</button>
   </form>
 </div>

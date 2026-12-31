@@ -1,11 +1,15 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg" // for DecodeConfig of tablet pictures
+	_ "image/png"
 	"io"
 	"log/slog"
 	"net"
@@ -150,6 +154,8 @@ func toolResult(name string, out Outcome) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: out.IsError}
 }
 
+const maxTabletImage = 4 << 20
+
 // tabletImageFrom returns tablet_screen's picture, if it sent a usable one.
 func tabletImageFrom(data any) ([]byte, string, bool) {
 	raw, ok := data.(json.RawMessage)
@@ -161,7 +167,11 @@ func tabletImageFrom(data any) ([]byte, string, bool) {
 		return nil, "", false
 	}
 	b, err := base64.StdEncoding.DecodeString(ti.ImageBase64)
-	return b, ti.MIMEType, err == nil && len(b) > 0
+	if err != nil || len(b) > maxTabletImage {
+		return nil, "", false
+	}
+	c, format, err := image.DecodeConfig(bytes.NewReader(b))
+	return b, "image/" + format, err == nil && "image/"+format == ti.MIMEType && c.Width <= 8192 && c.Height <= 8192
 }
 
 type homebrainImg struct {
