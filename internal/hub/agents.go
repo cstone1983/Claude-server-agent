@@ -373,7 +373,7 @@ func (h *Hub) rulesFor(a *AgentRec) []policy.Rule {
 	var out []policy.Rule
 	h.store.View(func(d *stateData) {
 		for _, r := range d.Rules {
-			if !r.Disabled && r.appliesTo(a) {
+			if !r.Disabled && r.appliesTo(a) && isTabletRule(r.Rule) == a.isTablet() {
 				rule := r.Rule
 				rule.ID = r.ID
 				out = append(out, rule)
@@ -381,6 +381,13 @@ func (h *Hub) rulesFor(a *AgentRec) []policy.Rule {
 		}
 	})
 	return out
+}
+
+// isTabletRule: a tablet describes its actions as "tablet <action> …", so its
+// rules start with that word. They go to tablets only and all others to servers
+// only, whatever scope was chosen ("all" on a tablet's approval page).
+func isTabletRule(r policy.Rule) bool {
+	return len(r.Argv) > 0 && r.Argv[0] == "tablet"
 }
 
 func (h *Hub) pushRules(agentID string) {

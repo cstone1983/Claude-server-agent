@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cstone1983/Claude-server-agent/internal/policy"
+	"github.com/cstone1983/Claude-server-agent/internal/tools"
 )
 
 type AgentRec struct {
@@ -36,6 +37,9 @@ func (a *AgentRec) HasTag(t string) bool {
 	}
 	return false
 }
+
+// isTablet reports whether this agent is a tablet, not a server.
+func (a *AgentRec) isTablet() bool { return a.HasTag(tools.TabletTag) }
 
 type JoinToken struct {
 	ExpiresAt time.Time `json:"expires_at"`

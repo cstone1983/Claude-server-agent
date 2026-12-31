@@ -88,6 +88,15 @@ func (h *Hub) updateAvailable(agentVersion string) (string, bool) {
 	return latest, newerVersion(latest, versionOf(agentVersion))
 }
 
+// agentUpdate is updateAvailable for one agent. A tablet's app has versions of
+// its own and updates itself, so this hub's releases say nothing about it.
+func (h *Hub) agentUpdate(a *AgentRec) (string, bool) {
+	if a.isTablet() {
+		return "", false
+	}
+	return h.updateAvailable(a.AgentVersion)
+}
+
 // newerVersion reports whether release tag a is newer than installed version
 // b. Tags look like v0.1.12. A non-release build (e.g. a commit hash from a
 // source install) counts as older than any release.

@@ -67,7 +67,7 @@ func (h *Hub) serverViews() []serverView {
 	sort.Slice(recs, func(i, j int) bool { return strings.ToLower(recs[i].Name) < strings.ToLower(recs[j].Name) })
 	var out []serverView
 	for _, a := range recs {
-		latest, upd := h.updateAvailable(a.AgentVersion)
+		latest, upd := h.agentUpdate(&a)
 		v := serverView{ID: a.ID, Name: a.Name, Hostname: a.Hostname, OS: a.OS, Arch: a.Arch, Version: versionOf(a.AgentVersion),
 			Latest: latest, Tags: a.Tags, Online: h.reg.online(a.ID), UpdateAvailable: upd}
 		if !a.LastSeen.IsZero() {
