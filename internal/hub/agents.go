@@ -167,7 +167,7 @@ func (h *Hub) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		}
 		jt.UsesLeft--
 		tags = append(tags, jt.Tags...)
-		rec = &AgentRec{ID: randomID("agt_"), Name: req.Name, Tags: dedupe(tags), PublicKey: req.PublicKey, Hostname: req.Hostname, EnrolledAt: time.Now().UTC()}
+		rec = &AgentRec{ID: randomID("agt_"), Name: req.Name, Tags: dedupe(tags), PublicKey: req.PublicKey, Hostname: oneLine(req.Hostname), EnrolledAt: time.Now().UTC()}
 		d.Agents[rec.ID] = rec
 		return nil
 	})
