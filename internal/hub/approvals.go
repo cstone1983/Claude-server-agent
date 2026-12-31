@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/cstone1983/Claude-server-agent/internal/audit"
 	"github.com/cstone1983/Claude-server-agent/internal/policy"
 	"github.com/cstone1983/Claude-server-agent/internal/proto"
+	"github.com/cstone1983/Claude-server-agent/internal/tools"
 )
 
 const (
@@ -117,6 +120,12 @@ func (h *Hub) newApproval(agent *AgentRec, call *proto.Call, na *proto.NeedsAppr
 		Reason string `json:"reason"`
 	}
 	json.Unmarshal(call.Args, &reason)
+	if mustAskAlone(call.Tool, call.Args) {
+		na.AskAlways = true
+	}
+	if !ruleFits(na.SuggestedRule, agent.isTablet()) {
+		na.SuggestedRule = policy.Rule{}
+	}
 	id := randomToken("apr_", 12)
 	ap := &Approval{
 		ID: id, AgentID: agent.ID, Server: agent.Name, ServerTags: agent.Tags, Tool: call.Tool, Args: call.Args,
@@ -143,6 +152,49 @@ func (h *Hub) newApproval(agent *AgentRec, call *proto.Call, na *proto.NeedsAppr
 	}
 	go h.notify(*ap)
 	return ap
+}
+
+// mustAskAlone lists the tablet actions that are asked about every time. The
+// tablet's app says so itself; the hub doesn't leave it to the tablet's word.
+func mustAskAlone(tool string, args json.RawMessage) bool {
+	var a struct {
+		Action string `json:"action"`
+	}
+	json.Unmarshal(args, &a)
+	switch tool {
+	case "tablet_touch":
+		return true
+	case "tablet_app":
+		return a.Action == "uninstall"
+	case "tablet_device":
+		return a.Action == "release"
+	}
+	return false
+}
+
+// ruleFits reports whether a rule that an agent suggested may become an
+// "always allow" rule. The agent words it, so a tablet's may only be about
+// tablets, in plain words, and a server's never about tablets: otherwise one
+// approval with the scope "all" would reach the other kind.
+func ruleFits(r policy.Rule, tablet bool) bool {
+	if !tablet {
+		return !isTabletRule(r)
+	}
+	if !isTabletRule(r) || len(r.Argv) < 2 || r.AnyArg != nil || r.NotArgs != nil || r.As != "" || r.Shell != "" || r.WritePaths != nil || r.ReadPaths != nil {
+		return false
+	}
+	for _, w := range r.Argv {
+		if !strings.HasPrefix(w, "=") && strings.ContainsAny(w, "*?|") {
+			return false
+		}
+	}
+	return true
+}
+
+var errRuleKind = errors.New("this action cannot be always-allowed: the rule for it does not fit the kind of device it came from")
+
+func (ap *Approval) fromTablet() bool {
+	return slices.Contains(ap.ServerTags, tools.TabletTag)
 }
 
 // Decide approves or denies a pending approval. If always is set, a rule is
@@ -191,6 +243,9 @@ func (h *Hub) Decide(id string, approve, always bool, scope, via string) (*Appro
 			return &snap, err
 		}
 		r := snap.Suggested
+		if !ruleFits(r, snap.fromTablet()) || r.IsEmpty() {
+			return &snap, errRuleKind
+		}
 		r.Comment = "from approval of: " + truncate(snap.Summary, 120)
 		ruleID, err := h.addRule(s, r, id)
 		if err != nil {
@@ -341,6 +396,11 @@ func (h *Hub) executeApproved(ctx context.Context, id string, maxTier string) (*
 		defer h.saveApprovals() // runs after the unlock below (defers run last-in, first-out)
 		defer h.appr.mu.Unlock()
 		switch {
+		case err == nil && res != nil && res.NeedsApproval != nil:
+			// What was approved is no longer what would happen (e.g. a setting
+			// changed in between), so the agent did nothing.
+			ap.Status = StatusExecuted
+			ap.Result = &proto.Result{Error: "approved, but nothing ran: it would now do something else than what was approved (" + res.NeedsApproval.Summary + "). Run the action again to ask for that."}
 		case err == nil:
 			ap.Status, ap.Result = StatusExecuted, res
 		case errors.Is(err, errOffline) || errors.Is(err, errNotSent):

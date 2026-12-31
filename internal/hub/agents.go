@@ -15,12 +15,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gorilla/websocket"
 
 	"github.com/cstone1983/Claude-server-agent/internal/audit"
 	"github.com/cstone1983/Claude-server-agent/internal/policy"
 	"github.com/cstone1983/Claude-server-agent/internal/proto"
+	"github.com/cstone1983/Claude-server-agent/internal/tools"
 )
 
 const (
@@ -165,7 +167,7 @@ func (h *Hub) handleEnroll(w http.ResponseWriter, r *http.Request) {
 		}
 		jt.UsesLeft--
 		tags = append(tags, jt.Tags...)
-		rec = &AgentRec{ID: randomID("agt_"), Name: req.Name, Tags: dedupe(tags), PublicKey: req.PublicKey, Hostname: req.Hostname, EnrolledAt: time.Now().UTC()}
+		rec = &AgentRec{ID: randomID("agt_"), Name: req.Name, Tags: dedupe(tags), PublicKey: req.PublicKey, Hostname: oneLine(req.Hostname), EnrolledAt: time.Now().UTC()}
 		d.Agents[rec.ID] = rec
 		return nil
 	})
@@ -308,10 +310,22 @@ func (h *Hub) touch(id string, hello *proto.Hello) {
 		}
 		a.LastSeen = time.Now().UTC()
 		if hello != nil {
-			a.Hostname, a.OS, a.Kernel, a.Arch, a.AgentVersion = hello.Hostname, hello.OS, hello.Kernel, hello.Arch, hello.AgentVersion
+			a.Hostname, a.OS, a.Kernel, a.Arch, a.AgentVersion = oneLine(hello.Hostname), oneLine(hello.OS), oneLine(hello.Kernel), oneLine(hello.Arch), oneLine(hello.AgentVersion)
 		}
 		return nil
 	})
+}
+
+// oneLine keeps what an agent says about itself from passing for lines of the
+// hub's own in lists that Claude reads.
+func oneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
+	return truncate(s, 200)
 }
 
 var errNameTaken = errors.New("name taken")
@@ -319,10 +333,25 @@ var errNameTaken = errors.New("name taken")
 // errNotSent means the call never reached the agent, so it did not run.
 var errNotSent = errors.New("could not send to the agent")
 
+var errWrongKind = errors.New("not sent")
+
 var errOffline = errors.New("server is offline (its agent is not connected to the hub)")
 
 // callAgent sends one call and waits for the result.
 func (h *Hub) callAgent(ctx context.Context, agentID string, call *proto.Call) (*proto.Result, error) {
+	// The last gate, whatever led here (a tool, an approval, a page, a check):
+	// a tablet never gets a server's tool, nor a server a tablet's.
+	if def, ok := tools.Get(call.Tool); ok && h.store != nil {
+		var wrong string
+		h.store.View(func(d *stateData) {
+			if a := d.Agents[agentID]; a != nil && !def.RunsOn(a.isTablet()) {
+				wrong = wrongKind(a, call.Tool)
+			}
+		})
+		if wrong != "" {
+			return nil, fmt.Errorf("%w: %s", errWrongKind, wrong)
+		}
+	}
 	c := h.reg.get(agentID)
 	if c == nil {
 		return nil, errOffline
@@ -373,7 +402,7 @@ func (h *Hub) rulesFor(a *AgentRec) []policy.Rule {
 	var out []policy.Rule
 	h.store.View(func(d *stateData) {
 		for _, r := range d.Rules {
-			if !r.Disabled && r.appliesTo(a) {
+			if !r.Disabled && r.appliesTo(a) && isTabletRule(r.Rule) == a.isTablet() {
 				rule := r.Rule
 				rule.ID = r.ID
 				out = append(out, rule)
@@ -381,6 +410,13 @@ func (h *Hub) rulesFor(a *AgentRec) []policy.Rule {
 		}
 	})
 	return out
+}
+
+// isTabletRule: a tablet describes its actions as "tablet <action> …", so its
+// rules start with that word. They go to tablets only and all others to servers
+// only, whatever scope was chosen ("all" on a tablet's approval page).
+func isTabletRule(r policy.Rule) bool {
+	return len(r.Argv) > 0 && r.Argv[0] == "tablet"
 }
 
 func (h *Hub) pushRules(agentID string) {

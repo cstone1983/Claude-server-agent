@@ -36,7 +36,7 @@ func ruleScopeFor(ap Approval, scope string) (string, error) {
 
 // canAlwaysAllow reports whether a past approval can become a rule.
 func canAlwaysAllow(ap Approval) bool {
-	return ap.Kind != "rule" && !ap.AskAlways && ap.Status != StatusPending && ap.Suggested.String() != ""
+	return ap.Kind != "rule" && !ap.AskAlways && ap.Status != StatusPending && !ap.Suggested.IsEmpty() && ruleFits(ap.Suggested, ap.fromTablet())
 }
 
 // allowFromHistory adds an "always allow" rule for an approval that was

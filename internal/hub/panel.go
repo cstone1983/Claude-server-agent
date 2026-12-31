@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/cstone1983/Claude-server-agent/internal/audit"
 	"github.com/cstone1983/Claude-server-agent/internal/policy"
 	"github.com/cstone1983/Claude-server-agent/internal/proto"
+	"github.com/cstone1983/Claude-server-agent/internal/tools"
 )
 
 // ---------- shared ----------
@@ -67,7 +69,7 @@ func (h *Hub) serverViews() []serverView {
 	sort.Slice(recs, func(i, j int) bool { return strings.ToLower(recs[i].Name) < strings.ToLower(recs[j].Name) })
 	var out []serverView
 	for _, a := range recs {
-		latest, upd := h.updateAvailable(a.AgentVersion)
+		latest, upd := h.agentUpdate(&a)
 		v := serverView{ID: a.ID, Name: a.Name, Hostname: a.Hostname, OS: a.OS, Arch: a.Arch, Version: versionOf(a.AgentVersion),
 			Latest: latest, Tags: a.Tags, Online: h.reg.online(a.ID), UpdateAvailable: upd}
 		if !a.LastSeen.IsZero() {
@@ -308,24 +310,33 @@ func (h *Hub) agentByName(name string) (*AgentRec, bool) {
 	return rec, rec != nil
 }
 
+// errTabletTag: the tag decides which tools and rules reach an agent, so it is
+// set when the agent joins and stays.
+var errTabletTag = errors.New(`the tag "tablet" says what kind of device this is: it cannot be added or removed here (a tablet keeps it, a server cannot have it)`)
+
 func (h *Hub) setTags(name string, tags []string) error {
 	for _, t := range tags {
 		if !nameRE.MatchString(t) {
 			return errors.New("invalid tag " + t)
 		}
 	}
-	found := false
+	found, kind := false, false
 	h.store.Update(func(d *stateData) error {
 		for _, a := range d.Agents {
 			if a.Name == name {
-				a.Tags = dedupe(tags)
 				found = true
+				if kind = a.isTablet() != slices.Contains(tags, tools.TabletTag); !kind {
+					a.Tags = dedupe(tags)
+				}
 			}
 		}
 		return nil
 	})
 	if !found {
 		return errors.New("no such server " + name)
+	}
+	if kind {
+		return errTabletTag
 	}
 	h.audit.Write(audit.Entry{Event: "server_tagged", Server: name, Detail: map[string]any{"tags": tags}})
 	go h.pushRulesAll()

@@ -140,6 +140,27 @@ Tools Claude gets:
 
 Every tool takes `server`: a name, `tag:<tag>` or `all`.
 
+### Tablets
+
+An Android tablet can join the same hub with the Tablet Control app, which speaks the agents'
+protocol: it dials out, signs in with its own key and decides on the tablet itself what needs
+approval. It carries the tag `tablet`, set when it joins and fixed from then on.
+
+| Tool | What it does |
+|------|--------------|
+| `tablet_status` | Android, battery, what is in front, its apps and which have an update waiting |
+| `tablet_app` | Update or open an app at once; install a new one with approval (or an allow rule); uninstall with approval every time |
+| `tablet_device` | Wake the screen or restart at once (a second restart within 30 minutes asks); settings with approval; give up management with approval every time |
+| `tablet_screen` | A picture of the screen, and its texts and buttons |
+| `tablet_touch` | Tap, swipe and type for 15 minutes, with approval every time |
+
+- Of the server tools only `system_info`, `policy_view` and `audit_log` work on a tablet, and only by
+  name or tag: `all` still means every server. The tablet tools never reach a server.
+- Allow rules keep to their kind: one made on a tablet's approval never applies to a server, also with
+  the scope "all servers", and the other way round. A tablet's wording for a rule is only used when it
+  names tablet actions in plain words.
+- Hands-off mode covers installing and settings, never touching, uninstalling or giving up management.
+
 ## Approvals dashboard and allow rules
 
 Open `https://<your-hub>/approvals` and log in with the admin password and an

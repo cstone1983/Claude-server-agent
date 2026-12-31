@@ -120,7 +120,7 @@ func (h *Hub) activityRules(entries []activityEntry) {
 				break
 			}
 		}
-		e.CanAllow = e.ActiveRuleID == ""
+		e.CanAllow = e.ActiveRuleID == "" && !k.Rule.IsEmpty() && ruleFits(k.Rule, agent.isTablet())
 	}
 }
 
@@ -142,6 +142,9 @@ func (h *Hub) allowFromActivity(server, summary, scope, via string) (string, err
 		return "", err
 	}
 	r := k.Rule
+	if !ruleFits(r, agent.isTablet()) || r.IsEmpty() {
+		return "", errRuleKind
+	}
 	r.Comment = "from activity: " + truncate(summary, 120)
 	ruleID, err := h.addRule(s, r, "")
 	if err != nil {

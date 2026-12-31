@@ -1,11 +1,15 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg" // for DecodeConfig of tablet pictures
+	_ "image/png"
 	"io"
 	"log/slog"
 	"net"
@@ -94,6 +98,10 @@ Always pass a short "reason" for actions that change things. Never try to work a
 If list_servers shows UPDATE AVAILABLE, tell the user; run update_server only after the user explicitly says to update.
 Verify, don't assume: before any command that changes something, use read-only commands to confirm every fact it depends on (the target exists and is the one the user means, current state, free space, versions, what else depends on it), and double-check the exact command and arguments. If something can't be verified or looks different than expected, stop and ask the user.
 Servers tagged "proxmox" are hypervisor hosts: everything on the network runs on them, so be extra careful. Confirm VM IDs against VM names (qm list / qm config) right before using them, never from memory; say exactly what will change, which VMs it touches, any downtime and how to undo it before running it; make one change at a time and verify the result afterwards. Never shut a proxmox host down. Reboot one only after the user has said OK to that reboot in so many words, as its own request: never bundled with other commands or inside a script, and never "always allowed". Reboot it with pve-safe-reboot (it shuts the VMs down one by one, the hub's VM last, then reboots; first show the user "pve-safe-reboot --dry-run"), and before that make sure no VM is in the middle of an upgrade or a backup.
+Some entries in list_servers are Android wall tablets, not servers: they have the tag "tablet" and their line says "tablet app". Only the tablet_ tools work on them, and "all" never includes them for server tools. Their apps come from the user's own app catalog(s), which run on the F-Droid format, so "update from F-Droid" or "update the tablet" means these tools:
+- Check for updates: tablet_status with refresh true; each app shows its version and UPDATE WAITING. Install them: tablet_app with action update (one package, or all when left out); no approval is needed, but do it when the user asks, not on your own. Confirm with tablet_status: the new version is listed and nothing is waiting.
+- After a reboot or an update of the tablet app itself the tablet is offline for a minute or two; check list_servers until it is back, then tablet_status.
+- For anything the other tablet tools can't do: tablet_screen to look, then tablet_touch, which the user approves each time.
 When a result says "auto-approved: hands-off mode is on", the user is away and approved nothing themselves: take the same care as always, keep to what they asked for, and save anything risky or irreversible (deleting data, wiping disks, changing access) for when they are back.`
 
 func (h *Hub) mcpServer() *mcp.Server {
@@ -138,7 +146,32 @@ func toolResult(name string, out Outcome) *mcp.CallToolResult {
 			&mcp.ImageContent{Data: img.raw, MIMEType: img.MIMEType},
 		}}
 	}
+	if name == "tablet_screen" && !out.IsError {
+		if img, mime, ok := tabletImageFrom(out.Data); ok {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}, &mcp.ImageContent{Data: img, MIMEType: mime}}}
+		}
+	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: out.IsError}
+}
+
+const maxTabletImage = 4 << 20
+
+// tabletImageFrom returns tablet_screen's picture, if it sent a usable one.
+func tabletImageFrom(data any) ([]byte, string, bool) {
+	raw, ok := data.(json.RawMessage)
+	if !ok {
+		return nil, "", false
+	}
+	var ti tools.TabletImage
+	if json.Unmarshal(raw, &ti) != nil || (ti.MIMEType != "image/jpeg" && ti.MIMEType != "image/png") {
+		return nil, "", false
+	}
+	b, err := base64.StdEncoding.DecodeString(ti.ImageBase64)
+	if err != nil || len(b) > maxTabletImage {
+		return nil, "", false
+	}
+	c, format, err := image.DecodeConfig(bytes.NewReader(b))
+	return b, "image/" + format, err == nil && "image/"+format == ti.MIMEType && c.Width <= 8192 && c.Height <= 8192
 }
 
 type homebrainImg struct {

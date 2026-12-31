@@ -228,7 +228,10 @@ func (hl *health) line() string {
 	} else {
 		fmt.Fprintf(&b, "up %.0fh", up)
 	}
-	fmt.Fprintf(&b, ", load %s, mem %.0f%%", hl.Load, hl.MemUsedPct)
+	if hl.Load != "" { // Android doesn't tell apps the load
+		fmt.Fprintf(&b, ", load %s", hl.Load)
+	}
+	fmt.Fprintf(&b, ", mem %.0f%%", hl.MemUsedPct)
 	if hl.FullestDisk != "" {
 		fmt.Fprintf(&b, ", disk %s %.0f%%", hl.FullestDisk, hl.FullestDiskPct)
 		if hl.FullestDiskPct >= 90 {
