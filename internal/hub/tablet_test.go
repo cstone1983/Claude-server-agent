@@ -212,7 +212,7 @@ func TestServerToolsLeaveTabletsAlone(t *testing.T) {
 
 func TestTabletTools(t *testing.T) {
 	h, _, _ := tabletHub(t)
-	for _, name := range []string{"tablet_status", "tablet_app", "tablet_device", "tablet_screen", "tablet_touch"} {
+	for _, name := range []string{"tablet_status", "tablet_app", "tablet_device", "tablet_shell", "tablet_screen", "tablet_touch"} {
 		if o := invoke(h, name, `{"server":"web01"}`); !o.IsError || !strings.Contains(o.Text, "not a tablet") {
 			t.Fatalf("%s on a server: %+v", name, o)
 		}
@@ -391,6 +391,7 @@ func TestHandsOffAndAskAlwaysOnTablets(t *testing.T) {
 	f.mu.Unlock()
 	alone := map[string]string{
 		"tablet_touch":  `{"server":"kitchen","action":"start"}`,
+		"tablet_shell":  `{"server":"kitchen","command":"id"}`,
 		"tablet_app":    `{"server":"kitchen","action":"uninstall","package":"a.b"}`,
 		"tablet_device": `{"server":"kitchen","action":"release"}`,
 	}

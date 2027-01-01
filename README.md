@@ -150,7 +150,8 @@ approval. It carries the tag `tablet`, set when it joins and fixed from then on.
 |------|--------------|
 | `tablet_status` | Android, battery, what is in front, its apps and which have an update waiting |
 | `tablet_app` | Update or open an app at once; install a new one with approval (or an allow rule); uninstall with approval every time¹ |
-| `tablet_device` | Wake the screen or restart at once (a second restart within 30 minutes asks); settings with approval; give up management with approval every time¹ |
+| `tablet_device` | Wake the screen or restart at once (a second restart within 30 minutes asks); brightness, volume, screen timeout and the app's settings with approval (or an allow rule); give up management with approval every time¹ |
+| `tablet_shell` | A command in the background with the rights of `adb shell`, with approval every time¹ |
 | `tablet_screen` | A picture of the screen, and its texts and buttons |
 | `tablet_touch` | Tap, swipe and type for 15 minutes, with approval every time¹ |
 

@@ -164,7 +164,7 @@ func mustAskAlone(tool string, args json.RawMessage) bool {
 	}
 	json.Unmarshal(args, &a)
 	switch tool {
-	case "tablet_touch":
+	case "tablet_touch", "tablet_shell":
 		return true
 	case "tablet_app":
 		return a.Action == "uninstall"
