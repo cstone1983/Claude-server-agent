@@ -50,7 +50,8 @@ type Approval struct {
 	Kind      string `json:"kind"`
 	RuleScope string `json:"rule_scope,omitempty"`
 	// AskAlways: needs its own OK every time (never bulk-approved, never
-	// turned into an "always allow" rule).
+	// turned into an "always allow" rule). Hands-off mode covers it on a
+	// tablet, not on a server.
 	AskAlways bool `json:"ask_always,omitempty"`
 	// Auto: approved by hands-off mode, not by a person.
 	Auto bool `json:"auto,omitempty"`
@@ -154,7 +155,8 @@ func (h *Hub) newApproval(agent *AgentRec, call *proto.Call, na *proto.NeedsAppr
 	return ap
 }
 
-// mustAskAlone lists the tablet actions that are asked about every time. The
+// mustAskAlone lists the tablet actions that no rule can allow for good: they
+// are asked about every time, except while hands-off mode is on. The
 // tablet's app says so itself; the hub doesn't leave it to the tablet's word.
 func mustAskAlone(tool string, args json.RawMessage) bool {
 	var a struct {
@@ -354,6 +356,7 @@ func (h *Hub) waitDecision(ctx context.Context, ap *Approval, d time.Duration) {
 
 // executeApproved runs an approved action exactly once.
 func (h *Hub) executeApproved(ctx context.Context, id string, maxTier string) (*proto.Result, string, error) {
+	h.endStaleAuto(id)
 	h.appr.mu.Lock()
 	ap := h.appr.m[id]
 	if ap == nil {
@@ -413,6 +416,27 @@ func (h *Hub) executeApproved(ctx context.Context, id string, maxTier string) (*
 		}
 	}()
 	return h.awaitApproved(ctx, ap, ran, executeWait)
+}
+
+// endStaleAuto ends an approval that only hands-off mode gave, for an action
+// that needs its own OK every time, when it didn't run before the mode ended:
+// it would be used at a time when the user is asked again.
+func (h *Hub) endStaleAuto(id string) {
+	snap, ok := h.appr.snapshot(id)
+	if !ok || snap.Status != StatusApproved || !snap.Auto || !snap.AskAlways || h.autoApproveCovers(h.agentByID(snap.AgentID), true) {
+		return
+	}
+	h.appr.mu.Lock()
+	ap := h.appr.m[id]
+	ended := ap != nil && ap.Status == StatusApproved
+	if ended {
+		ap.Status = StatusExpired
+	}
+	h.appr.mu.Unlock()
+	if ended {
+		h.saveApprovals()
+		h.audit.Write(audit.Entry{Event: "approval_auto_ended", Server: snap.Server, Tool: snap.Tool, Summary: snap.Summary, ApprovalID: id})
+	}
 }
 
 // executeWait is how long a caller waits for an approved action before

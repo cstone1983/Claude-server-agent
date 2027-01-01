@@ -220,6 +220,13 @@ with the add-on version or the Supervisor reuses the cached download).
   checksums.txt, install /usr/local/bin/csa-hub, restart): `update_server` only updates its agent.
   Other agents stay on v0.1.30 (no agent change).
 - Hands-off mode unchanged.
+- **v0.1.37 (2026-12-31)**: Android wall tablets join the hub with the Tablet Control app (private repo
+  tablet-control; README "Tablets"). Standby first, then the live hub, each with the old binary kept and put
+  back by itself if the new one isn't healthy (`/root/csa-hub-update/hub-swap.sh` on n8n). Agents stay on v0.1.35.
+- **v0.1.38 (2026-12-31)**: hands-off mode covers every tablet action, also touching, uninstalling, giving up
+  management and a second restart within 30 minutes (the user: "if hands off is on its approved"). With it off they
+  ask every time as before, and no rule can allow them. Servers are unchanged: `ask_always` (Proxmox reboots), rule
+  requests and policy denials are still never covered.
 
 ## Voice keyboard check 2026-11-15
 Server healthy, no errors in 24 h, cleanup 1-2 s; 29 dictations, 2.6 of 120 training minutes.
