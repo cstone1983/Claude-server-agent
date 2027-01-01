@@ -4,7 +4,7 @@
 <div class="card power-card">
   <div class="chips"><span class="chip power">Hands-off mode is ON</span>
     <span class="muted small">until <time datetime="{{iso .D.Auto.Until}}">{{iso .D.Auto.Until}}</time> (<time datetime="{{iso .D.Auto.Until}}" data-fmt="rel">{{iso .D.Auto.Until}}</time>)</span></div>
-  <p class="small" style="margin:.5rem 0 0">Actions on <strong>{{.D.AutoLabel}}</strong> are approved automatically. Still asked every time: reboots and tablet actions that need their own OK, and "always allow" rule requests. Anything a server's policy denies stays denied.</p>
+  <p class="small" style="margin:.5rem 0 0">Actions on <strong>{{.D.AutoLabel}}</strong> are approved automatically. On a tablet that means everything, also touching, uninstalling and giving up management. Still asked every time: server actions that need their own OK, such as a Proxmox reboot, and "always allow" rule requests. Anything a server's policy denies stays denied.</p>
   <form method="post" class="btn-row"><input type="hidden" name="op" value="auto_off"><button class="btn danger">Turn hands-off mode off</button></form>
 </div>
 {{else}}
@@ -15,10 +15,10 @@
       <div><label for="minutes">For</label>
         <select id="minutes" name="minutes"><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="480">8 hours</option><option value="720">12 hours</option></select></div>
       <div><label for="auto_scope">On</label>
-        <select id="auto_scope" name="auto_scope"><option value="all">all servers</option>{{range .D.Servers}}<option value="server:{{.}}">only {{.}}</option>{{end}}</select></div>
+        <select id="auto_scope" name="auto_scope"><option value="all">all servers and tablets</option>{{range .D.Servers}}<option value="server:{{.}}">only {{.}}</option>{{end}}</select></div>
     </div>
     <label class="check"><input type="checkbox" name="include_proxmox" value="1"> Include Proxmox hosts (their reboots still need your own OK)</label>
-    <p class="muted small">Pending requests it covers are approved right away. It switches itself off when the time is up; you can turn it off sooner here. Rule requests and Proxmox reboots are never auto-approved.</p>
+    <p class="muted small">Pending requests it covers are approved right away. It switches itself off when the time is up; you can turn it off sooner here. Rule requests and Proxmox reboots are never auto-approved. On tablets it covers everything, also touching, uninstalling and giving up management.</p>
     <div class="btn-row"><button class="btn primary">Turn hands-off mode on</button></div>
   </form>
 </details>

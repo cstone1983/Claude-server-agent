@@ -171,7 +171,15 @@ func (h *Hub) invokeOne(ctx context.Context, caller Caller, agent *AgentRec, too
 		}
 		if res == nil && st == StatusExecuting {
 			sr.Pending = true
-			sr.Text = "Approved by the user and now running. Call check_approval with approval_id=" + strconv.Quote(ap.ID) + " to get the result."
+			by := "Approved by the user"
+			if snap.Auto {
+				by = "Auto-approved (hands-off mode is on)"
+			}
+			sr.Text = by + " and now running. Call check_approval with approval_id=" + strconv.Quote(ap.ID) + " to get the result."
+			return sr
+		}
+		if res == nil {
+			sr.Error = "nothing ran: " + endedText
 			return sr
 		}
 		sr = fromResult(sr, res)
@@ -185,6 +193,8 @@ func (h *Hub) invokeOne(ctx context.Context, caller Caller, agent *AgentRec, too
 	sr.Text = fmt.Sprintf("NEEDS APPROVAL — not run yet.\nAction: %s\nWhy: %s\n\nAsk the user to approve it here: %s\nThen call check_approval with approval_id=%q.\n(Approving with \"always allow\" lets this exact action run without asking next time. All pending approvals can be reviewed together at %s/approvals)", snap.Summary, snap.Why, snap.URL, snap.ID, h.cfg.PublicURL)
 	return sr
 }
+
+const endedText = "hands-off mode ended before this ran. Run the action again to ask the user."
 
 // approvedPrefix starts the "(approved …" note on an approved action's result
 // (without the closing parenthesis).
@@ -331,7 +341,14 @@ func (h *Hub) checkApproval(ctx context.Context, caller Caller, id string) Outco
 	}
 	if res == nil {
 		if st == StatusExecuting {
-			return Outcome{Text: "Approved; the action is still running on " + snap.Server + ". Call check_approval again in a minute to get the result."}
+			by := "Approved"
+			if snap.Auto {
+				by = "Auto-approved (hands-off mode is on)"
+			}
+			return Outcome{Text: by + "; the action is still running on " + snap.Server + ". Call check_approval again in a minute to get the result."}
+		}
+		if st == StatusExpired {
+			return Outcome{Text: "Nothing ran: " + endedText, IsError: true}
 		}
 		return Outcome{Text: "approval status: " + st}
 	}
@@ -343,6 +360,9 @@ func (h *Hub) checkApproval(ctx context.Context, caller Caller, id string) Outco
 	prefix += ")\n"
 	if st == StatusExecuted && snap.Status == StatusExecuted {
 		prefix = "(already ran; showing the stored result)\n"
+		if snap.Auto {
+			prefix = "(already ran, auto-approved by hands-off mode; showing the stored result)\n"
+		}
 	}
 	sr.Text = prefix + sr.Text
 	return combine([]ServerResult{sr}, false)

@@ -149,17 +149,22 @@ approval. It carries the tag `tablet`, set when it joins and fixed from then on.
 | Tool | What it does |
 |------|--------------|
 | `tablet_status` | Android, battery, what is in front, its apps and which have an update waiting |
-| `tablet_app` | Update or open an app at once; install a new one with approval (or an allow rule); uninstall with approval every time |
-| `tablet_device` | Wake the screen or restart at once (a second restart within 30 minutes asks); settings with approval; give up management with approval every time |
+| `tablet_app` | Update or open an app at once; install a new one with approval (or an allow rule); uninstall with approval every time¹ |
+| `tablet_device` | Wake the screen or restart at once (a second restart within 30 minutes asks); settings with approval; give up management with approval every time¹ |
 | `tablet_screen` | A picture of the screen, and its texts and buttons |
-| `tablet_touch` | Tap, swipe and type for 15 minutes, with approval every time |
+| `tablet_touch` | Tap, swipe and type for 15 minutes, with approval every time¹ |
+
+¹ No "always allow" rule can cover it. Hands-off mode does while it is on.
 
 - Of the server tools only `system_info`, `policy_view` and `audit_log` work on a tablet, and only by
   name or tag: `all` still means every server. The tablet tools never reach a server.
 - Allow rules keep to their kind: one made on a tablet's approval never applies to a server, also with
   the scope "all servers", and the other way round. A tablet's wording for a rule is only used when it
   names tablet actions in plain words.
-- Hands-off mode covers installing and settings, never touching, uninstalling or giving up management.
+- Hands-off mode covers everything on a tablet, also touching, uninstalling, giving up management and a second
+  restart, without a code. The audit log has each as `approval_auto_granted`, or as `approval_granted` with
+  `"via":"auto-approve"` when it was already waiting as the mode was switched on. One of those four that hadn't run
+  when the mode ended asks again.
 
 ## Approvals dashboard and allow rules
 
@@ -176,6 +181,7 @@ you use stays remembered. Exceptions:
 
 - Requests that need their own OK every time (rebooting a Proxmox host) still
   need a current authenticator code, on the approval page and the dashboard.
+  Hands-off mode approves those of tablets, never those of servers.
 - **Rename** a device there (e.g. "Chris's phone"); the detected browser and
   system stay shown underneath.
 - **Forget** a device in the *Remembered devices* list on the approvals page.

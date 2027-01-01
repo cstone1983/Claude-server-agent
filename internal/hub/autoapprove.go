@@ -12,8 +12,9 @@ import (
 // Hands-off mode: for a limited time, actions that would need approval are
 // approved automatically, so the user can step away while Claude works on a
 // project. It never covers:
-//   - requests that need their own OK (AskAlways: e.g. rebooting a Proxmox
-//     host),
+//   - a server's requests that need their own OK (AskAlways: e.g. rebooting a
+//     Proxmox host). A tablet's are covered (the owner's choice, 2026-12-31:
+//     tablets follow hands-off mode like everything else),
 //   - rule requests ("always allow" rules still need a real decision),
 //   - anything the server's policy denies (denials never reach approval).
 // Proxmox hosts are excluded unless the user includes them explicitly.
@@ -58,9 +59,9 @@ func (a *AutoApprove) label() string {
 	s := scopeLabel(a.Scope)
 	if a.Scope == "all" {
 		if a.IncludeCareful {
-			s = "all servers, including Proxmox hosts"
+			s = "all servers and tablets, including Proxmox hosts"
 		} else {
-			s = "all servers except Proxmox hosts"
+			s = "all servers and tablets, except Proxmox hosts"
 		}
 	}
 	return s
@@ -81,11 +82,14 @@ func (h *Hub) autoApprove() *AutoApprove {
 // autoApproveCovers reports whether a new action approval should be granted
 // automatically.
 func (h *Hub) autoApproveCovers(agent *AgentRec, askAlways bool) bool {
-	if askAlways {
-		return false
-	}
-	a := h.autoApprove()
-	return a != nil && a.covers(agent, time.Now())
+	return h.autoApprove().coversRequest(agent, askAlways, time.Now())
+}
+
+// coversRequest reports whether hands-off mode approves this request. What
+// needs its own OK every time on a server is left for the user; on a tablet it
+// isn't.
+func (a *AutoApprove) coversRequest(agent *AgentRec, askAlways bool, now time.Time) bool {
+	return a.covers(agent, now) && (!askAlways || agent.isTablet())
 }
 
 // setAutoApprove turns hands-off mode on for d (capped) and approves pending
@@ -120,11 +124,11 @@ func (h *Hub) setAutoApprove(d time.Duration, scope string, includeCareful bool,
 	// Approve what is already waiting and covered.
 	n := 0
 	for _, ap := range h.appr.list() {
-		if ap.Status != StatusPending || ap.Kind != "action" || ap.AskAlways {
+		if ap.Status != StatusPending || ap.Kind != "action" {
 			continue
 		}
 		agent := h.agentByID(ap.AgentID)
-		if !aa.covers(agent, time.Now()) {
+		if !aa.coversRequest(agent, ap.AskAlways, time.Now()) {
 			continue
 		}
 		if _, err := h.Decide(ap.ID, true, false, "", "auto-approve"); err == nil {

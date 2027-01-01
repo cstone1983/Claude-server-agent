@@ -75,6 +75,9 @@ func (f *fakeTablet) answer(c *proto.Call) *proto.Result {
 		}
 		return &proto.Result{OK: true, Text: "rebooting"}
 	case "tablet_touch":
+		if c.Approval != nil {
+			return &proto.Result{OK: true, Text: "session_id: touch_1"}
+		}
 		return &proto.Result{NeedsApproval: &proto.NeedsApproval{ActionHash: "h2", Summary: "touch the screen", Why: "every time", AskAlways: true}}
 	}
 	return &proto.Result{OK: true, Text: "tablet did " + c.Tool}
@@ -269,15 +272,18 @@ func TestTabletApprovalsAndRules(t *testing.T) {
 		t.Fatalf("server rules: %s", b)
 	}
 
-	// Hands-off mode covers a reboot, never touching.
+	// Without hands-off mode touching asks; with it, it is approved like the rest.
+	if o = invoke(h, "tablet_touch", `{"server":"kitchen","action":"start"}`); !o.Results[0].Pending {
+		t.Fatalf("touching without asking: %+v", o)
+	}
 	if _, err := h.setAutoApprove(time.Hour, "all", true, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if o = invoke(h, "tablet_device", `{"server":"kitchen","action":"reboot"}`); o.IsError || o.Results[0].Pending {
 		t.Fatalf("hands-off reboot: %+v", o)
 	}
-	if o = invoke(h, "tablet_touch", `{"server":"kitchen","action":"start"}`); !o.Results[0].Pending {
-		t.Fatalf("hands-off mode must not cover touching: %+v", o)
+	if o = invoke(h, "tablet_touch", `{"server":"kitchen","action":"start"}`); o.IsError || o.Results[0].Pending || !strings.Contains(o.Text, "auto-approved: hands-off mode is on") {
+		t.Fatalf("hands-off touching: %+v", o)
 	}
 }
 
@@ -370,33 +376,135 @@ func TestTabletCantSuggestRulesForServers(t *testing.T) {
 	})
 }
 
-// The hub asks every time for these even if the tablet forgets to say so.
-func TestHubKeepsAskAlwaysForTablets(t *testing.T) {
-	h, f, _ := tabletHub(t)
+// The hub asks every time for these even if the tablet forgets to say so, and
+// never makes a rule of one. Hands-off mode approves them, once each, as it
+// does everything on a tablet; on a server it still leaves such actions alone.
+func TestHandsOffAndAskAlwaysOnTablets(t *testing.T) {
+	h, f, ac := tabletHub(t)
 	f.mu.Lock()
 	f.say = func(c *proto.Call) *proto.Result {
+		if c.Approval != nil && c.Approval.ActionHash == "h" {
+			return &proto.Result{OK: true, Text: "did it"}
+		}
 		return &proto.Result{NeedsApproval: &proto.NeedsApproval{ActionHash: "h", Summary: "something", SuggestedRule: policy.Rule{Argv: []string{"tablet", "x"}}}}
 	}
 	f.mu.Unlock()
-	if _, err := h.setAutoApprove(time.Hour, "all", true, "test"); err != nil {
-		t.Fatal(err)
-	}
-	for tool, args := range map[string]string{
+	alone := map[string]string{
 		"tablet_touch":  `{"server":"kitchen","action":"start"}`,
 		"tablet_app":    `{"server":"kitchen","action":"uninstall","package":"a.b"}`,
 		"tablet_device": `{"server":"kitchen","action":"release"}`,
-	} {
-		o := invoke(h, tool, args)
-		if !o.Results[0].Pending {
-			t.Fatalf("%s was approved by hands-off mode: %+v", tool, o)
+	}
+	asks := func(when string) {
+		t.Helper()
+		for tool, args := range alone {
+			o := invoke(h, tool, args)
+			if !o.Results[0].Pending {
+				t.Fatalf("%s ran without asking, %s: %+v", tool, when, o)
+			}
+			id := o.Results[0].ApprovalID
+			if ap, _ := h.appr.snapshot(id); !ap.AskAlways {
+				t.Fatalf("%s could be always-allowed, %s", tool, when)
+			}
+			h.Decide(id, true, true, "all", "test") // approved with "always allow"
 		}
-		if ap, _ := h.appr.snapshot(o.Results[0].ApprovalID); !ap.AskAlways {
-			t.Fatalf("%s could be always-allowed", tool)
+		h.store.View(func(d *stateData) {
+			if len(d.Rules) != 0 {
+				t.Fatalf("a rule was made, %s: %+v", when, d.Rules[0])
+			}
+		})
+	}
+	asks("hands-off mode off")
+
+	waiting := invoke(h, "tablet_touch", alone["tablet_touch"]).Results[0].ApprovalID
+	server := h.agentByID(ac.AgentID)
+	na := func() *proto.NeedsApproval {
+		return &proto.NeedsApproval{ActionHash: "h", Summary: "reboot", AskAlways: true}
+	}
+	call := &proto.Call{Tool: "run_command", Args: json.RawMessage(`{"argv":["reboot"]}`), Caller: "test"}
+	serverWaiting := h.newApproval(server, call, na())
+	if _, err := h.setAutoApprove(time.Hour, "all", true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if ap, _ := h.appr.snapshot(waiting); ap.Status != StatusApproved || !ap.Auto {
+		t.Fatalf("what waits on a tablet is approved too: %+v", ap)
+	}
+	for _, id := range []string{serverWaiting.ID, h.newApproval(server, call, na()).ID} {
+		if ap, _ := h.appr.snapshot(id); ap.Status != StatusPending {
+			t.Fatal("hands-off mode approved a server action that needs its own OK")
 		}
 	}
-	// And an approved call that asks again did nothing, which is said.
-	o := invoke(h, "tablet_app", `{"server":"kitchen","action":"install","package":"a.b"}`)
-	if !o.IsError || !strings.Contains(o.Text, "nothing ran") {
+	for tool, args := range alone {
+		o := invoke(h, tool, args)
+		if o.IsError || o.Results[0].Pending || !strings.Contains(o.Text, "auto-approved: hands-off mode is on") || !strings.Contains(o.Text, "did it") {
+			t.Fatalf("%s with hands-off mode on: %+v", tool, o)
+		}
+	}
+	b, _ := os.ReadFile(h.cfg.AuditLog)
+	if n := strings.Count(string(b), "approval_auto_granted"); n != len(alone) {
+		t.Fatalf("audit log: %d auto-approved, want %d", n, len(alone))
+	}
+	h.store.View(func(d *stateData) {
+		if len(d.Rules) != 0 {
+			t.Fatalf("hands-off mode made a rule: %+v", d.Rules[0])
+		}
+	})
+
+	// For another server only: the tablet asks again. Off: too.
+	if _, err := h.setAutoApprove(time.Hour, "server:web01", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	asks("hands-off mode for a server only")
+	h.clearAutoApprove("test")
+	asks("hands-off mode over")
+
+	// What hands-off mode approved and didn't run while it was on asks again.
+	late := invoke(h, "tablet_touch", alone["tablet_touch"]).Results[0].ApprovalID
+	h.setAutoApprove(time.Hour, "all", false, "test")
+	h.clearAutoApprove("test")
+	n := f.calls("tablet_touch")
+	if o := invoke(h, "check_approval", `{"approval_id":"`+late+`"}`); !o.IsError || !strings.Contains(o.Text, "hands-off mode ended") || f.calls("tablet_touch") != n {
+		t.Fatalf("a leftover of hands-off mode ran: %+v", o)
+	}
+	// What the user approved stays approved.
+	mine := invoke(h, "tablet_touch", alone["tablet_touch"]).Results[0].ApprovalID
+	h.Decide(mine, true, false, "", "test")
+	if o := invoke(h, "check_approval", `{"approval_id":"`+mine+`"}`); o.IsError || !strings.Contains(o.Text, "approved by user") {
+		t.Fatalf("the user's own approval: %+v", o)
+	}
+
+	// A slow one says who approved it.
+	executeWait = 50 * time.Millisecond
+	defer func() { executeWait = 40 * time.Second }()
+	h.setAutoApprove(time.Hour, "all", false, "test")
+	f.mu.Lock()
+	quick := f.say
+	f.say = func(c *proto.Call) *proto.Result {
+		if c.Approval != nil {
+			time.Sleep(400 * time.Millisecond)
+		}
+		return quick(c)
+	}
+	f.mu.Unlock()
+	o := invoke(h, "tablet_app", alone["tablet_app"])
+	if !o.Results[0].Pending || !strings.Contains(o.Text, "Auto-approved (hands-off mode is on) and now running") {
+		t.Fatalf("slow: %+v", o)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if o = invoke(h, "check_approval", `{"approval_id":"`+o.Results[0].ApprovalID+`"}`); o.IsError || !strings.Contains(o.Text, "auto-approved by hands-off mode") {
+		t.Fatalf("slow, after: %+v", o)
+	}
+	h.clearAutoApprove("test")
+
+	// An approved call that asks again did nothing, which is said.
+	if _, err := h.setAutoApprove(time.Hour, "all", false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.say = func(c *proto.Call) *proto.Result {
+		return &proto.Result{NeedsApproval: &proto.NeedsApproval{ActionHash: "h", Summary: "something", AskAlways: true}}
+	}
+	f.mu.Unlock()
+	if o := invoke(h, "tablet_device", alone["tablet_device"]); !o.IsError || !strings.Contains(o.Text, "nothing ran") {
 		t.Fatalf("asked again after approval: %+v", o)
 	}
 }

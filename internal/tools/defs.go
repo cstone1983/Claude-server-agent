@@ -471,7 +471,7 @@ var All = []Def{
 	},
 	{
 		Name: "tablet_app", Title: "Tablet apps", Tablet: true, Destructive: true,
-		Description: "Update, open, install or remove an app on a tablet, silently, with no taps. Only apps from the catalog(s) set up on that tablet (the user's own F-Droid-style store, Stone Apps), whose signatures the tablet checks. update reads the catalog again and installs what is newer; it and open run immediately. install (an app that isn't on the tablet yet) needs the user's approval unless allowlisted; uninstall also deletes the app's data and needs its own approval every time. An update restarts the app it updates, and the wall display's app is reopened. The answer names each app with its old and new version. If it is still working after 40 seconds it says so and goes on by itself; then confirm with tablet_status.",
+		Description: "Update, open, install or remove an app on a tablet, silently, with no taps. Only apps from the catalog(s) set up on that tablet (the user's own F-Droid-style store, Stone Apps), whose signatures the tablet checks. update reads the catalog again and installs what is newer; it and open run immediately. install (an app that isn't on the tablet yet) needs the user's approval unless allowlisted; uninstall also deletes the app's data and needs its own approval every time, which hands-off mode gives while it is on: only when the user asked for exactly that. An update restarts the app it updates, and the wall display's app is reopened. The answer names each app with its old and new version. If it is still working after 40 seconds it says so and goes on by itself; then confirm with tablet_status.",
 		Props: map[string]Prop{
 			"action":  {Type: "string", Desc: "What to do.", Enum: []string{"update", "open", "install", "uninstall"}},
 			"package": {Type: "string", Desc: "The app's package name, as tablet_status lists it. update without it updates every app from the catalog(s)."},
@@ -481,12 +481,13 @@ var All = []Def{
 	},
 	{
 		Name: "tablet_device", Title: "Tablet device", Tablet: true, OneTarget: true, Destructive: true,
-		Description: "Act on a tablet itself. wake turns the screen on. reboot restarts it and brings its kept-open app back (offline for one to three minutes; confirm with list_servers, then tablet_status). Both run immediately, but a second reboot within 30 minutes needs the user's approval: if one restart didn't help, tell the user instead of trying again. configure changes the kept-open app or the nightly updates and needs approval unless allowlisted. release gives up full management for good (getting it back needs adb at the tablet) and needs its own approval every time: only when the user asked for exactly that.",
+		Description: "Act on a tablet itself. wake turns the screen on. reboot restarts it and brings its kept-open app back (offline for one to three minutes; confirm with list_servers, then tablet_status). Both run immediately, but a second reboot within 30 minutes needs approval: if one restart didn't help, tell the user instead of trying again. configure changes the kept-open app, the nightly updates or the Wi-Fi repair and needs approval unless allowlisted. release gives up full management for good (getting it back needs adb at the tablet) and needs its own approval every time. Hands-off mode gives all of these approvals while it is on, so release only when the user asked for exactly that.",
 		Props: map[string]Prop{
 			"action":      {Type: "string", Desc: "What to do.", Enum: []string{"wake", "reboot", "configure", "release"}},
 			"keep_open":   {Type: "string", Desc: `configure: package of the app to bring back after a restart or an update; "none" for none.`},
 			"auto_update": {Type: "boolean", Desc: "configure: update by itself every night (off by default: updates run when the user asks)."},
 			"update_hour": {Type: "integer", Desc: "configure: hour of the nightly update, 0-23, the tablet's time."},
+			"wifi_repair": {Type: "boolean", Desc: "configure: switch Wi-Fi off and on when the tablet has lost its router, for a tablet whose Wi-Fi hangs (off by default). Switching it on tries it once, which takes the tablet off the hub for a minute. tablet_status shows the drops. Tablet Control before v0.1.2 refuses it."},
 			"reason":      reason,
 		},
 		Required: []string{"action"},
@@ -498,7 +499,7 @@ var All = []Def{
 	},
 	{
 		Name: "tablet_touch", Title: "Touch a tablet's screen", Tablet: true, OneTarget: true, Destructive: true,
-		Description: "Tap, swipe and type on a tablet, for what the other tablet tools can't do. start needs the user's approval every time and gives 15 minutes; say in reason what you will do. Then use the session_id it returns. The tablet shows a notice with a Stop button meanwhile. These tablets control heating and the alarm: keep to what the user asked for, look with tablet_screen before and after, and end with stop.",
+		Description: "Tap, swipe and type on a tablet, for what the other tablet tools can't do. start gives 15 minutes and needs approval every time: the user's, or hands-off mode's while it is on. Say in reason what you will do. Then use the session_id it returns. The tablet shows a notice with a Stop button meanwhile. These tablets control heating and the alarm: keep to what the user asked for, look with tablet_screen before and after, and end with stop.",
 		Props: map[string]Prop{
 			"action":     {Type: "string", Desc: "What to do.", Enum: []string{"start", "tap", "long_press", "swipe", "type", "key", "stop"}},
 			"session_id": {Type: "string", Desc: "From start; needed for everything else."},

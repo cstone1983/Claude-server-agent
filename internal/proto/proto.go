@@ -80,6 +80,7 @@ type NeedsApproval struct {
 	Why           string      `json:"why"`
 	SuggestedRule policy.Rule `json:"suggested_rule"`
 	// AskAlways: this action needs its own approval every time; it must not
-	// be approved together with other actions or turned into a rule.
+	// be approved together with other actions or turned into a rule. The hub's
+	// hands-off mode covers it on tablets only.
 	AskAlways bool `json:"ask_always,omitempty"`
 }
